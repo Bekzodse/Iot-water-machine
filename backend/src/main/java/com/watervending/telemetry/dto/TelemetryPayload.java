@@ -14,6 +14,8 @@ public record TelemetryPayload(
         @JsonProperty("liters_sold") Double litersSold,
         @JsonProperty("locked") Boolean locked,
         @JsonProperty("uptime_sec") Long uptimeSec,
-        @JsonProperty("timestamp") Instant timestamp
+        @JsonProperty("timestamp") Instant timestamp,
+        @JsonProperty("sensor_error") Boolean sensorError,
+        @JsonProperty("buffered") Boolean buffered
 ) {
 }

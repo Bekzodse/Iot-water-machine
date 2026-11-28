@@ -41,6 +41,12 @@ public class TelemetryRecord {
     @Column(name = "timestamp", nullable = false)
     private Instant timestamp;
 
+    @Column(name = "buffered")
+    private Boolean buffered = false;
+
+    @Column(name = "sensor_error")
+    private Boolean sensorError = false;
+
     public TelemetryRecord() {
     }
 
@@ -52,12 +58,27 @@ public class TelemetryRecord {
             Double litersSold,
             Instant timestamp
     ) {
+        this(deviceId, waterLevel, tds, temperature, litersSold, timestamp, false, false);
+    }
+
+    public TelemetryRecord(
+            String deviceId,
+            Double waterLevel,
+            Double tds,
+            Double temperature,
+            Double litersSold,
+            Instant timestamp,
+            Boolean buffered,
+            Boolean sensorError
+    ) {
         this.deviceId = deviceId;
         this.waterLevel = waterLevel;
         this.tds = tds;
         this.temperature = temperature;
         this.litersSold = litersSold;
         this.timestamp = timestamp;
+        this.buffered = Boolean.TRUE.equals(buffered);
+        this.sensorError = Boolean.TRUE.equals(sensorError);
     }
 
     public Long getId() {
@@ -114,5 +135,21 @@ public class TelemetryRecord {
 
     public void setTimestamp(Instant timestamp) {
         this.timestamp = timestamp;
+    }
+
+    public Boolean getBuffered() {
+        return buffered;
+    }
+
+    public void setBuffered(Boolean buffered) {
+        this.buffered = buffered;
+    }
+
+    public Boolean getSensorError() {
+        return sensorError;
+    }
+
+    public void setSensorError(Boolean sensorError) {
+        this.sensorError = sensorError;
     }
 }

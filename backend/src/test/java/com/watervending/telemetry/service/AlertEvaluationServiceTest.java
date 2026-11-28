@@ -48,24 +48,19 @@ class AlertEvaluationServiceTest {
     void lowWaterTriggersOnceUntilRefilledAbove20() {
         Instant t0 = Instant.parse("2026-11-28T10:00:00Z");
 
-        // Drops below 15% -> triggers alert
-        List<AlertPayload> first = service.evaluateTelemetry("vending-02", telemetry("vending-02", 14.2, 42.0, t0), t0);
+        List<AlertPayload> first = service.evaluateTelemetry("vending-02", telemetry("vending-02", 14.2, 42.0, 14.0, false, t0), t0);
         assertThat(first).hasSize(1);
         assertThat(first.get(0).type()).isEqualTo(AlertEvaluationService.TYPE_LOW_WATER);
 
-        // Still below 15% -> deduplicated (no spam)
-        List<AlertPayload> second = service.evaluateTelemetry("vending-02", telemetry("vending-02", 12.0, 42.0, t0.plusSeconds(5)), t0.plusSeconds(5));
+        List<AlertPayload> second = service.evaluateTelemetry("vending-02", telemetry("vending-02", 12.0, 42.0, 14.0, false, t0.plusSeconds(5)), t0.plusSeconds(5));
         assertThat(second).isEmpty();
 
-        // Still <= 20% -> flag stays active
-        List<AlertPayload> third = service.evaluateTelemetry("vending-02", telemetry("vending-02", 18.0, 42.0, t0.plusSeconds(10)), t0.plusSeconds(10));
+        List<AlertPayload> third = service.evaluateTelemetry("vending-02", telemetry("vending-02", 18.0, 42.0, 14.0, false, t0.plusSeconds(10)), t0.plusSeconds(10));
         assertThat(third).isEmpty();
 
-        // Refilled above 20% -> resets flag
-        service.evaluateTelemetry("vending-02", telemetry("vending-02", 100.0, 42.0, t0.plusSeconds(15)), t0.plusSeconds(15));
+        service.evaluateTelemetry("vending-02", telemetry("vending-02", 100.0, 42.0, 14.0, false, t0.plusSeconds(15)), t0.plusSeconds(15));
 
-        // Drops below 15% again -> triggers again
-        List<AlertPayload> fourth = service.evaluateTelemetry("vending-02", telemetry("vending-02", 14.0, 42.0, t0.plusSeconds(20)), t0.plusSeconds(20));
+        List<AlertPayload> fourth = service.evaluateTelemetry("vending-02", telemetry("vending-02", 14.0, 42.0, 14.0, false, t0.plusSeconds(20)), t0.plusSeconds(20));
         assertThat(fourth).hasSize(1);
         assertThat(fourth.get(0).type()).isEqualTo(AlertEvaluationService.TYPE_LOW_WATER);
 
@@ -76,15 +71,12 @@ class AlertEvaluationServiceTest {
     void deviceOfflineTriggersOnlyOnOnlineToOfflineTransition() {
         Instant t0 = Instant.parse("2026-11-28T10:00:00Z");
 
-        // Initial OFFLINE (null -> OFFLINE) does not alert
         assertThat(service.evaluateStatusChange("vending-01", null, "OFFLINE", t0)).isEmpty();
 
-        // ONLINE -> OFFLINE triggers alert
         Optional<AlertPayload> alert = service.evaluateStatusChange("vending-01", "ONLINE", "OFFLINE", t0.plusSeconds(5));
         assertThat(alert).isPresent();
         assertThat(alert.get().type()).isEqualTo(AlertEvaluationService.TYPE_DEVICE_OFFLINE);
 
-        // OFFLINE -> OFFLINE does not duplicate
         assertThat(service.evaluateStatusChange("vending-01", "OFFLINE", "OFFLINE", t0.plusSeconds(10))).isEmpty();
     }
 
@@ -92,25 +84,51 @@ class AlertEvaluationServiceTest {
     void highTdsTriggersWithDeduplicationAndCooldown() {
         Instant t0 = Instant.parse("2026-11-28T10:00:00Z");
 
-        // TDS > 80 -> triggers
-        List<AlertPayload> first = service.evaluateTelemetry("vending-01", telemetry("vending-01", 80.0, 120.5, t0), t0);
+        List<AlertPayload> first = service.evaluateTelemetry("vending-01", telemetry("vending-01", 80.0, 120.5, 14.0, false, t0), t0);
         assertThat(first).hasSize(1);
         assertThat(first.get(0).type()).isEqualTo(AlertEvaluationService.TYPE_HIGH_TDS);
 
-        // Repeated high TDS -> deduplicated
-        assertThat(service.evaluateTelemetry("vending-01", telemetry("vending-01", 79.0, 130.0, t0.plusSeconds(5)), t0.plusSeconds(5))).isEmpty();
+        assertThat(service.evaluateTelemetry("vending-01", telemetry("vending-01", 79.0, 130.0, 14.0, false, t0.plusSeconds(5)), t0.plusSeconds(5))).isEmpty();
 
-        // Normalizes to 45 ppm then spikes within 60s cooldown -> suppressed by cooldown
-        service.evaluateTelemetry("vending-01", telemetry("vending-01", 78.0, 45.0, t0.plusSeconds(10)), t0.plusSeconds(10));
-        assertThat(service.evaluateTelemetry("vending-01", telemetry("vending-01", 77.0, 110.0, t0.plusSeconds(20)), t0.plusSeconds(20))).isEmpty();
+        service.evaluateTelemetry("vending-01", telemetry("vending-01", 78.0, 45.0, 14.0, false, t0.plusSeconds(10)), t0.plusSeconds(10));
+        assertThat(service.evaluateTelemetry("vending-01", telemetry("vending-01", 77.0, 110.0, 14.0, false, t0.plusSeconds(20)), t0.plusSeconds(20))).isEmpty();
 
-        // Normalizes and spikes after 60s cooldown -> triggers again
-        service.evaluateTelemetry("vending-01", telemetry("vending-01", 76.0, 45.0, t0.plusSeconds(25)), t0.plusSeconds(25));
-        List<AlertPayload> afterCooldown = service.evaluateTelemetry("vending-01", telemetry("vending-01", 75.0, 115.0, t0.plusSeconds(65)), t0.plusSeconds(65));
+        service.evaluateTelemetry("vending-01", telemetry("vending-01", 76.0, 45.0, 14.0, false, t0.plusSeconds(25)), t0.plusSeconds(25));
+        List<AlertPayload> afterCooldown = service.evaluateTelemetry("vending-01", telemetry("vending-01", 75.0, 115.0, 14.0, false, t0.plusSeconds(65)), t0.plusSeconds(65));
         assertThat(afterCooldown).hasSize(1);
     }
 
-    private static TelemetryPayload telemetry(String deviceId, double waterLevel, double tds, Instant ts) {
-        return new TelemetryPayload(deviceId, waterLevel, tds, 14.0, 50.0, false, 100L, ts);
+    @Test
+    void sensorFaultTriggersOnSensorErrorOrInvalidTempAndResetsOnRecovery() {
+        Instant t0 = Instant.parse("2026-11-28T10:00:00Z");
+
+        // Temp -99.0 and sensor_error=true -> triggers SENSOR_FAULT once
+        List<AlertPayload> fault1 = service.evaluateTelemetry("vending-01", telemetry("vending-01", 80.0, 45.0, -99.0, true, t0), t0);
+        assertThat(fault1).hasSize(1);
+        assertThat(fault1.get(0).type()).isEqualTo(AlertEvaluationService.TYPE_SENSOR_FAULT);
+
+        // Second fault cycle -> deduplicated
+        List<AlertPayload> fault2 = service.evaluateTelemetry("vending-01", telemetry("vending-01", 79.0, 45.0, -99.0, true, t0.plusSeconds(5)), t0.plusSeconds(5));
+        assertThat(fault2).isEmpty();
+
+        // Recovery to normal temp & sensor_error=false -> resets
+        List<AlertPayload> normal = service.evaluateTelemetry("vending-01", telemetry("vending-01", 78.0, 45.0, 14.2, false, t0.plusSeconds(10)), t0.plusSeconds(10));
+        assertThat(normal).isEmpty();
+
+        // Over-range temperature (> 60C) even with sensor_error=false -> triggers SENSOR_FAULT again
+        List<AlertPayload> overheat = service.evaluateTelemetry("vending-01", telemetry("vending-01", 77.0, 45.0, 68.5, false, t0.plusSeconds(15)), t0.plusSeconds(15));
+        assertThat(overheat).hasSize(1);
+        assertThat(overheat.get(0).type()).isEqualTo(AlertEvaluationService.TYPE_SENSOR_FAULT);
+    }
+
+    private static TelemetryPayload telemetry(
+            String deviceId,
+            double waterLevel,
+            double tds,
+            double temp,
+            boolean sensorError,
+            Instant ts
+    ) {
+        return new TelemetryPayload(deviceId, waterLevel, tds, temp, 50.0, false, 100L, ts, sensorError, false);
     }
 }

@@ -11,7 +11,9 @@ public record TelemetryRecordDto(
         Double tds,
         Double temperature,
         Double litersSold,
-        Instant timestamp
+        Instant timestamp,
+        Boolean buffered,
+        Boolean sensorError
 ) {
     public static TelemetryRecordDto from(TelemetryRecord record) {
         return new TelemetryRecordDto(
@@ -21,7 +23,9 @@ public record TelemetryRecordDto(
                 record.getTds(),
                 record.getTemperature(),
                 record.getLitersSold(),
-                record.getTimestamp()
+                record.getTimestamp(),
+                Boolean.TRUE.equals(record.getBuffered()),
+                Boolean.TRUE.equals(record.getSensorError())
         );
     }
 }

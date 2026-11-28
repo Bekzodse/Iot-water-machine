@@ -1,5 +1,6 @@
 package com.watervending.telemetry.controller;
 
+import com.watervending.telemetry.dto.CommandAckDto;
 import com.watervending.telemetry.dto.CommandRequest;
 import com.watervending.telemetry.dto.CommandResponse;
 import com.watervending.telemetry.dto.DeviceDto;
@@ -38,6 +39,14 @@ public class DeviceController {
             @RequestParam(defaultValue = "30") int limit
     ) {
         return ResponseEntity.ok(deviceService.getRecentTelemetry(deviceId, limit));
+    }
+
+    @GetMapping("/{deviceId}/commands")
+    public ResponseEntity<List<CommandAckDto>> getDeviceCommands(
+            @PathVariable String deviceId,
+            @RequestParam(defaultValue = "20") int limit
+    ) {
+        return ResponseEntity.ok(deviceService.getRecentCommands(deviceId, limit));
     }
 
     @PostMapping("/{deviceId}/command")

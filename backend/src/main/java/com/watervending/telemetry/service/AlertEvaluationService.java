@@ -26,6 +26,10 @@ public class AlertEvaluationService {
     public static final String TYPE_LOW_WATER = "LOW_WATER";
     public static final String TYPE_DEVICE_OFFLINE = "DEVICE_OFFLINE";
     public static final String TYPE_HIGH_TDS = "HIGH_TDS";
+    public static final String TYPE_SENSOR_FAULT = "SENSOR_FAULT";
+
+    public static final double MIN_VALID_TEMP_C = -10.0;
+    public static final double MAX_VALID_TEMP_C = 60.0;
 
     private static final Logger log = LoggerFactory.getLogger(AlertEvaluationService.class);
 
@@ -37,6 +41,7 @@ public class AlertEvaluationService {
     private final Map<String, Boolean> lowWaterActive = new ConcurrentHashMap<>();
     private final Map<String, Boolean> highTdsActive = new ConcurrentHashMap<>();
     private final Map<String, Instant> lastHighTdsAlertAt = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> sensorFaultActive = new ConcurrentHashMap<>();
 
     public AlertEvaluationService(
             AlertLogRepository alertLogRepository,
@@ -58,6 +63,9 @@ public class AlertEvaluationService {
         if (payload.tds() != null) {
             evaluateHighTds(deviceId, payload.tds(), timestamp).ifPresent(triggered::add);
         }
+
+        evaluateSensorFault(deviceId, payload.sensorError(), payload.temperature(), timestamp)
+                .ifPresent(triggered::add);
 
         return triggered;
     }
@@ -137,6 +145,49 @@ public class AlertEvaluationService {
             }
             highTdsActive.put(deviceId, false);
             resolveOpenAlerts(deviceId, TYPE_HIGH_TDS);
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<AlertPayload> evaluateSensorFault(
+            String deviceId,
+            Boolean sensorErrorFlag,
+            Double temperature,
+            Instant timestamp
+    ) {
+        boolean flagFault = Boolean.TRUE.equals(sensorErrorFlag);
+        boolean tempOutOfRange = temperature != null
+                && (temperature < MIN_VALID_TEMP_C || temperature > MAX_VALID_TEMP_C);
+        boolean faultDetected = flagFault || tempOutOfRange;
+
+        boolean isActive = sensorFaultActive.computeIfAbsent(
+                deviceId,
+                id -> !alertLogRepository.findByDeviceIdAndTypeAndResolvedFalse(id, TYPE_SENSOR_FAULT).isEmpty()
+        );
+
+        if (faultDetected) {
+            if (!isActive) {
+                sensorFaultActive.put(deviceId, true);
+                double reportedValue = temperature != null ? temperature : -99.0;
+                String message = tempOutOfRange
+                        ? String.format(
+                                Locale.US,
+                                "Sensor fault detected on %s: temperature reading %.1f°C out of valid range [%.0f°C, %.0f°C]",
+                                deviceId,
+                                temperature,
+                                MIN_VALID_TEMP_C,
+                                MAX_VALID_TEMP_C
+                        )
+                        : String.format("Sensor fault flag reported by %s (sensor_error=true)", deviceId);
+                return Optional.of(recordAndBroadcastAlert(deviceId, TYPE_SENSOR_FAULT, message, reportedValue, timestamp));
+            }
+        } else {
+            if (isActive) {
+                log.info("Resetting SENSOR_FAULT alert state for {} (temp={}C, sensor_error=false)", deviceId, temperature);
+            }
+            sensorFaultActive.put(deviceId, false);
+            resolveOpenAlerts(deviceId, TYPE_SENSOR_FAULT);
         }
 
         return Optional.empty();

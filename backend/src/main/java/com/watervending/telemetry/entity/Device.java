@@ -36,6 +36,9 @@ public class Device {
     @Column(name = "locked", nullable = false)
     private Boolean locked = false;
 
+    @Column(name = "sensor_error")
+    private Boolean sensorError = false;
+
     @Column(name = "uptime_sec")
     private Long uptimeSec;
 
@@ -114,6 +117,14 @@ public class Device {
 
     public void setLocked(Boolean locked) {
         this.locked = locked;
+    }
+
+    public Boolean getSensorError() {
+        return sensorError;
+    }
+
+    public void setSensorError(Boolean sensorError) {
+        this.sensorError = sensorError;
     }
 
     public Long getUptimeSec() {

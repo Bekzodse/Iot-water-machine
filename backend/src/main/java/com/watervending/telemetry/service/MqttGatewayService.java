@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.watervending.telemetry.config.MqttProperties;
 import com.watervending.telemetry.dto.AlertPayload;
+import com.watervending.telemetry.dto.CommandAckPayload;
 import com.watervending.telemetry.dto.TelemetryPayload;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -19,6 +20,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +36,7 @@ public class MqttGatewayService implements MqttCallbackExtended {
 
     private static final String TELEMETRY_TOPIC_FILTER = "vending/+/telemetry";
     private static final String STATUS_TOPIC_FILTER = "vending/+/status";
+    private static final String ACK_TOPIC_FILTER = "vending/+/ack";
 
     private final MqttProperties mqttProperties;
     private final ObjectMapper objectMapper;
@@ -117,10 +121,11 @@ public class MqttGatewayService implements MqttCallbackExtended {
         try {
             if (mqttClient != null && mqttClient.isConnected()) {
                 mqttClient.subscribe(
-                        new String[]{TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER},
-                        new int[]{1, 1}
+                        new String[]{TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, ACK_TOPIC_FILTER},
+                        new int[]{1, 1, 1}
                 );
-                log.info("Subscribed to MQTT topics: {}, {}", TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER);
+                log.info("Subscribed to MQTT topics: {}, {}, {}",
+                        TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, ACK_TOPIC_FILTER);
             }
         } catch (MqttException ex) {
             log.error("Failed to subscribe to MQTT topics: {}", ex.getMessage(), ex);
@@ -161,6 +166,9 @@ public class MqttGatewayService implements MqttCallbackExtended {
             } else if ("status".equals(channel)) {
                 Optional<AlertPayload> alert = telemetryProcessingService.processStatus(deviceId, payload);
                 alert.ifPresent(this::publishAlert);
+            } else if ("ack".equals(channel)) {
+                CommandAckPayload ack = objectMapper.readValue(payload, CommandAckPayload.class);
+                telemetryProcessingService.processCommandAck(deviceId, ack);
             }
         } catch (JsonProcessingException ex) {
             log.warn("Malformed JSON on topic {}: {}", topic, ex.getMessage());
@@ -182,12 +190,17 @@ public class MqttGatewayService implements MqttCallbackExtended {
         }
     }
 
-    public void publishCommand(String deviceId, String action) {
+    public void publishCommand(String commandId, String deviceId, String action, Instant timestamp) {
         String topic = String.format("vending/%s/command", deviceId);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("command_id", commandId);
+        body.put("action", action);
+        body.put("timestamp", timestamp);
+
         try {
-            byte[] bytes = objectMapper.writeValueAsBytes(Map.of("action", action));
+            byte[] bytes = objectMapper.writeValueAsBytes(body);
             publish(topic, bytes, 1, false);
-            log.info("Published command '{}' to MQTT topic {}", action, topic);
+            log.info("Published command '{}' (command_id={}) to MQTT topic {}", action, commandId, topic);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize command payload", ex);
         } catch (MqttException ex) {
