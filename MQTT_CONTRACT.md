@@ -18,7 +18,8 @@ This document defines the canonical MQTT messaging contract shared by all servic
 | **Host (from local machine)** | `localhost` |
 | **Port** | `1883` (MQTT over TCP) |
 | **Protocol Version** | MQTT v3.1.1 (compatible with v5.0) |
-| **Authentication (local dev)** | Anonymous (`allow_anonymous true`) |
+| **Authentication** | Required (`allow_anonymous false`, hashed `/mosquitto/config/passwd`) |
+| **Authorization (ACL)** | Enforced via `/mosquitto/config/acl` (least-privilege per user & `%u` device isolation) |
 | **Encoding** | UTF-8 |
 | **Timestamp Format** | ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`, e.g. `2026-11-28T10:30:00Z`) |
 
@@ -276,11 +277,16 @@ flowchart LR
 ## 5. Manual Broker Smoke Test
 
 ```bash
-# Terminal 1 — Subscribe to all vending topics (telemetry, status, command, ack, alert)
-docker compose exec mosquitto mosquitto_sub -h localhost -p 1883 -t "vending/#" -v
+# Terminal 1 — Subscribe as authenticated backend user
+docker compose exec mosquitto mosquitto_sub -h localhost -p 1883 \
+  -u backend -P backend_secret -t "vending/#" -v
 
-# Terminal 2 — Dispatch a tracked command (observe ACK on vending/vending-01/ack)
+# Terminal 2 — Dispatch a tracked command as backend user (observe ACK on vending/vending-01/ack)
 docker compose exec mosquitto mosquitto_pub -h localhost -p 1883 \
-  -t "vending/vending-01/command" -q 1 \
+  -u backend -P backend_secret -t "vending/vending-01/command" -q 1 \
   -m '{"command_id":"11111111-2222-3333-4444-555555555555","action":"SIMULATE_TDS_SPIKE","timestamp":"2026-11-28T10:30:00Z"}'
+
+# Security test — Anonymous publish MUST be rejected (Connection Refused: not authorised)
+docker compose exec mosquitto mosquitto_pub -h localhost -p 1883 \
+  -t "vending/vending-01/command" -m '{"action":"LOCK"}'
 ```

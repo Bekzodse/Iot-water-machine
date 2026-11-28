@@ -283,6 +283,8 @@ async def mqtt_alert_listener(
     mqtt_host: str,
     mqtt_port: int,
     admin_chat_id: str | None,
+    mqtt_username: str | None = None,
+    mqtt_password: str | None = None,
 ) -> None:
     """Subscribe to `vending/+/alert` and push alerts to Telegram with automatic reconnect."""
     topic_filter = "vending/+/alert"
@@ -290,10 +292,17 @@ async def mqtt_alert_listener(
 
     while True:
         try:
-            logger.info("Connecting to MQTT broker at %s:%s...", mqtt_host, mqtt_port)
+            logger.info(
+                "Connecting to MQTT broker at %s:%s (user=%s)...",
+                mqtt_host,
+                mqtt_port,
+                mqtt_username or "anonymous",
+            )
             async with aiomqtt.Client(
                 hostname=mqtt_host,
                 port=mqtt_port,
+                username=mqtt_username or None,
+                password=mqtt_password if mqtt_username else None,
                 identifier="water-vending-telegram-bot",
             ) as client:
                 await client.subscribe(topic_filter, qos=1)
@@ -367,6 +376,8 @@ async def run_bot() -> None:
 
     mqtt_host = _clean_env("MQTT_HOST", "mosquitto")
     mqtt_port = _parse_int_env("MQTT_PORT", 1883)
+    mqtt_username = _clean_env("MQTT_USERNAME") or None
+    mqtt_password = os.getenv("MQTT_PASSWORD", "")
     backend_url = _clean_env("BACKEND_URL", "http://backend:8080")
 
     try:
@@ -397,7 +408,7 @@ async def run_bot() -> None:
         logger.warning("Could not register Telegram slash commands (check TELEGRAM_BOT_TOKEN): %s", exc)
 
     mqtt_task = asyncio.create_task(
-        mqtt_alert_listener(bot, mqtt_host, mqtt_port, admin_chat_id),
+        mqtt_alert_listener(bot, mqtt_host, mqtt_port, admin_chat_id, mqtt_username, mqtt_password),
         name="mqtt-alert-listener",
     )
 

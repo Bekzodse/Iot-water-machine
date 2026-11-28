@@ -91,9 +91,19 @@ public class MqttGatewayService implements MqttCallbackExtended {
                     options.setCleanSession(true);
                     options.setKeepAliveInterval(mqttProperties.getKeepAliveSec());
                     options.setConnectionTimeout(mqttProperties.getConnectionTimeoutSec());
+                    if (mqttProperties.getUsername() != null && !mqttProperties.getUsername().isBlank()) {
+                        options.setUserName(mqttProperties.getUsername().trim());
+                        if (mqttProperties.getPassword() != null) {
+                            options.setPassword(mqttProperties.getPassword().toCharArray());
+                        }
+                    }
 
-                    log.info("Connecting to MQTT broker at {} as {}",
-                            mqttProperties.getBrokerUrl(), mqttProperties.getClientId());
+                    log.info("Connecting to MQTT broker at {} as clientId={} (user={})",
+                            mqttProperties.getBrokerUrl(),
+                            mqttProperties.getClientId(),
+                            (mqttProperties.getUsername() != null && !mqttProperties.getUsername().isBlank())
+                                    ? mqttProperties.getUsername().trim()
+                                    : "anonymous");
                     mqttClient.connect(options);
                     log.info("Connected to MQTT broker at {}", mqttProperties.getBrokerUrl());
                 }

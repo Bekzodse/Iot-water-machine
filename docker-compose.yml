@@ -3,14 +3,24 @@ services:
     image: eclipse-mosquitto:2
     container_name: water-vending-mosquitto
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "/docker-entrypoint-init.sh"]
     ports:
       - "${MQTT_PORT:-1883}:1883"
+    environment:
+      MQTT_BACKEND_USERNAME: ${MQTT_BACKEND_USERNAME:-backend}
+      MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:-backend_secret}
+      MQTT_BOT_USERNAME: ${MQTT_BOT_USERNAME:-telegram_bot}
+      MQTT_BOT_PASSWORD: ${MQTT_BOT_PASSWORD:-bot_secret}
+      MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
+      MQTT_EXTRA_DEVICES: ${MQTT_EXTRA_DEVICES:-}
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/config/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/docker-entrypoint.sh:/docker-entrypoint-init.sh:ro
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/version' -C 1 -i healthcheck -W 3 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -u \"$$MQTT_BACKEND_USERNAME\" -P \"$$MQTT_BACKEND_PASSWORD\" -t '$$SYS/broker/version' -C 1 -i healthcheck -W 3 >/dev/null 2>&1 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -59,6 +69,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-vending_pass}
       MQTT_BROKER_URL: tcp://${MQTT_HOST:-mosquitto}:${MQTT_PORT:-1883}
       MQTT_CLIENT_ID: water-vending-backend
+      MQTT_USERNAME: ${MQTT_BACKEND_USERNAME:-backend}
+      MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD:-backend_secret}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
       interval: 10s
@@ -85,6 +97,8 @@ services:
       LOCATION: "University Main Building"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: vending-01
+      MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "85.0"
       TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
     networks:
@@ -107,6 +121,8 @@ services:
       LOCATION: "Engineering Faculty Lobby"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: vending-02
+      MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "22.0"
       TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
     networks:
@@ -129,6 +145,8 @@ services:
       LOCATION: "Student Dormitory A"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: vending-03
+      MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "60.0"
       TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
     networks:
@@ -150,6 +168,8 @@ services:
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: ${MQTT_BOT_USERNAME:-telegram_bot}
+      MQTT_PASSWORD: ${MQTT_BOT_PASSWORD:-bot_secret}
       BACKEND_URL: http://backend:8080
     networks:
       - iot-network

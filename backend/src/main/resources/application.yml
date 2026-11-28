@@ -36,6 +36,8 @@ management:
 mqtt:
   broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
   client-id: ${MQTT_CLIENT_ID:water-vending-backend}
+  username: ${MQTT_USERNAME:}
+  password: ${MQTT_PASSWORD:}
   keep-alive-sec: ${MQTT_KEEP_ALIVE_SEC:30}
   connection-timeout-sec: ${MQTT_CONNECTION_TIMEOUT_SEC:10}
   reconnect-delay-ms: ${MQTT_RECONNECT_DELAY_MS:3000}

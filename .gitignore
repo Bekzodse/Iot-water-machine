@@ -11,7 +11,8 @@ Thumbs.db
 *.swp
 *.swo
 
-# Mosquitto runtime files (if bind-mounted locally)
+# Mosquitto runtime & generated password files
+mosquitto/config/passwd
 mosquitto/data/*
 !mosquitto/data/.gitkeep
 mosquitto/log/*

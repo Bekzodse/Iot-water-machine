@@ -169,11 +169,15 @@ class WaterVendingSimulator:
         keepalive_sec: int = 15,
         buffer_db_path: str | None = None,
         max_buffer_records: int = 200,
+        mqtt_username: str | None = None,
+        mqtt_password: str | None = None,
     ) -> None:
         self.device_id = device_id
         self.location = location
         self.mqtt_host = mqtt_host
         self.mqtt_port = mqtt_port
+        self.mqtt_username = (mqtt_username or "").strip() or None
+        self.mqtt_password = mqtt_password if mqtt_password is not None else ""
         self.telemetry_interval_sec = telemetry_interval_sec
         self.keepalive_sec = keepalive_sec
 
@@ -221,6 +225,10 @@ class WaterVendingSimulator:
         self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
         self.client.reconnect_delay_set(min_delay=1, max_delay=30)
+
+        if self.mqtt_username:
+            self.client.username_pw_set(self.mqtt_username, self.mqtt_password)
+            self.logger.info("Configured MQTT authentication as user '%s'", self.mqtt_username)
 
         # Configure Last Will and Testament (LWT) before connecting
         self.client.will_set(
@@ -738,6 +746,8 @@ def main() -> None:
     location = os.getenv("LOCATION", "Main Campus").strip()
     mqtt_host = os.getenv("MQTT_HOST", "mosquitto").strip()
     mqtt_port = _get_int_env("MQTT_PORT", 1883, min_val=1)
+    mqtt_username = os.getenv("MQTT_USERNAME", device_id).strip()
+    mqtt_password = os.getenv("MQTT_PASSWORD", "")
     initial_water_level = _get_float_env("INITIAL_WATER_LEVEL", 100.0, min_val=0.0, max_val=100.0)
     telemetry_interval = _get_int_env("TELEMETRY_INTERVAL_SEC", 5, min_val=1)
     keepalive_sec = _get_int_env("MQTT_KEEPALIVE_SEC", 15, min_val=5)
@@ -754,6 +764,8 @@ def main() -> None:
         keepalive_sec=keepalive_sec,
         buffer_db_path=buffer_db_path,
         max_buffer_records=max_buffer_records,
+        mqtt_username=mqtt_username,
+        mqtt_password=mqtt_password,
     )
 
     def _handle_signal(signum: int, _frame: Any) -> None:

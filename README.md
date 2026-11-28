@@ -86,6 +86,24 @@ Full payload schemas and examples are documented in [`MQTT_CONTRACT.md`](./MQTT_
   - `LOW_WATER`: triggers once when `water_level < 15%`, resets only when refilled above `20%`.
   - `DEVICE_OFFLINE`: triggers strictly on an `ONLINE -> OFFLINE` state transition.
   - `HIGH_TDS`: triggers when `tds > 80 ppm` with hysteresis reset (`<= 75 ppm`) and a 60-second cooldown.
+  - `SENSOR_FAULT`: triggers when `sensor_error == true` or temperature is outside `[-10°C, 60°C]`.
+
+### MQTT Security (Authentication + Per-Device Topic ACLs)
+
+Mosquitto enforces `allow_anonymous false` with hashed credentials generated automatically at container startup by [`mosquitto/docker-entrypoint.sh`](./mosquitto/docker-entrypoint.sh) from `.env` variables and topic-level rules in [`mosquitto/config/acl`](./mosquitto/config/acl):
+
+| Principal | Default Dev Credentials (`.env.example`) | Permitted Topics |
+| :--- | :--- | :--- |
+| `backend` | `backend` / `backend_secret` | `readwrite vending/#`, `read $SYS/broker/version` |
+| `telegram_bot` | `telegram_bot` / `bot_secret` | `read vending/+/alert`, `read vending/+/status` |
+| `vending-01`..`04` | `vending-XX` / `device_secret` | `write vending/%u/{telemetry,status,ack}`, `read vending/%u/command` |
+
+Verify that unauthenticated clients are rejected (`Connection Refused: not authorised`):
+
+```bash
+docker compose exec mosquitto mosquitto_pub -h localhost -p 1883 \
+  -t "vending/vending-01/command" -m '{"action":"LOCK"}'
+```
 
 ---
 

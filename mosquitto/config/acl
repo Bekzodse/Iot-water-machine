@@ -1,0 +1,22 @@
+# ==============================================================================
+# Eclipse Mosquitto Topic-Level ACL — Smart Water Vending Telemetry System
+# Least-privilege isolation between backend, Telegram bot, and IoT devices
+# ==============================================================================
+
+# Spring Boot Backend: full read/write access across all vending topics + healthcheck
+user backend
+topic readwrite vending/#
+topic read $SYS/broker/version
+
+# Telegram Alert Bot: read-only access to alerts and device online/offline status
+user telegram_bot
+topic read vending/+/alert
+topic read vending/+/status
+
+# IoT Devices (vending-01, vending-02, vending-03, vending-04, ...):
+# Each authenticated device (%u == device_id) can ONLY publish its own
+# telemetry/status/ack and subscribe to its own command topic.
+pattern write vending/%u/telemetry
+pattern write vending/%u/status
+pattern write vending/%u/ack
+pattern read vending/%u/command

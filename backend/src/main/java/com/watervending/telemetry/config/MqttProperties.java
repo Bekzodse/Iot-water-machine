@@ -7,6 +7,8 @@ public class MqttProperties {
 
     private String brokerUrl = "tcp://localhost:1883";
     private String clientId = "water-vending-backend";
+    private String username = "";
+    private String password = "";
     private int keepAliveSec = 30;
     private int connectionTimeoutSec = 10;
     private long reconnectDelayMs = 3000;
@@ -25,6 +27,22 @@ public class MqttProperties {
 
     public void setClientId(String clientId) {
         this.clientId = clientId;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
+    public void setUsername(String username) {
+        this.username = username;
+    }
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
     }
 
     public int getKeepAliveSec() {
