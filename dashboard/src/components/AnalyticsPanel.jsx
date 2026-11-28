@@ -46,10 +46,13 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
     );
   }
 
+  const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
+  const isLocked = Boolean(device.locked);
+
   const chartData = (history || []).map((point) => ({
     time: formatShortTime(point.timestamp),
-    waterLevel: typeof point.waterLevel === 'number' ? Number(point.waterLevel.toFixed(2)) : 0,
-    tds: typeof point.tds === 'number' ? Number(point.tds.toFixed(2)) : 0,
+    waterLevel: typeof point.waterLevel === 'number' ? Number(point.waterLevel.toFixed(2)) : null,
+    tds: typeof point.tds === 'number' ? Number(point.tds.toFixed(2)) : null,
     buffered: Boolean(point.buffered),
   }));
 
@@ -62,6 +65,10 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
     borderRadius: '0.75rem',
     fontSize: '12px',
     color: isDark ? '#f8fafc' : '#0f172a',
+  };
+  const tooltipLabelStyle = {
+    color: isDark ? '#cbd5e1' : '#334155',
+    fontWeight: 600,
   };
 
   return (
@@ -76,14 +83,19 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
             {bufferedInChart > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/30">
                 <DatabaseBackup className="h-3 w-3" />
-                {bufferedInChart} Recovered from Offline Buffer
+                {bufferedInChart} Buffered in Chart
               </span>
             )}
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {device.location || 'Tashkent'} • Last {chartData.length} / 30 readings
-            {typeof device.consumptionRateLitersPerHour === 'number' &&
-              ` • Rate: ${device.consumptionRateLitersPerHour.toFixed(1)} L/h`}
+            {isOnline && !isLocked && typeof device.consumptionRateLitersPerHour === 'number'
+              ? ` • Rate: ${device.consumptionRateLitersPerHour.toFixed(1)} L/h`
+              : !isOnline
+              ? ' • Offline'
+              : isLocked
+              ? ' • Dispensing Paused (Locked)'
+              : ''}
           </p>
         </div>
 
@@ -130,8 +142,9 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
                   <YAxis domain={[0, 100]} stroke={axisColor} tick={{ fontSize: 10 }} unit="%" />
                   <Tooltip
                     contentStyle={tooltipStyle}
+                    labelStyle={tooltipLabelStyle}
                     formatter={(val, _name, item) => [
-                      `${val}%${item?.payload?.buffered ? ' (Buffered)' : ''}`,
+                      val == null ? '—' : `${val}%${item?.payload?.buffered ? ' (Buffered)' : ''}`,
                       'Water Level',
                     ]}
                   />
@@ -163,11 +176,16 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
                 <LineChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                   <XAxis dataKey="time" stroke={axisColor} tick={{ fontSize: 10 }} minTickGap={24} />
-                  <YAxis domain={[0, 'auto']} stroke={axisColor} tick={{ fontSize: 10 }} />
+                  <YAxis
+                    domain={[0, (dataMax) => Math.max(100, Math.ceil((dataMax || 0) * 1.15))]}
+                    stroke={axisColor}
+                    tick={{ fontSize: 10 }}
+                  />
                   <Tooltip
                     contentStyle={tooltipStyle}
+                    labelStyle={tooltipLabelStyle}
                     formatter={(val, _name, item) => [
-                      `${val} ppm${item?.payload?.buffered ? ' (Buffered)' : ''}`,
+                      val == null ? '—' : `${val} ppm${item?.payload?.buffered ? ' (Buffered)' : ''}`,
                       'TDS',
                     ]}
                   />
@@ -213,7 +231,7 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
                   key={cmd.commandId}
                   className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
                       {cmd.action}
                     </span>
@@ -221,7 +239,7 @@ export default function AnalyticsPanel({ device, history, commands, loading, isD
                       #{String(cmd.commandId || '').slice(0, 8)}
                     </span>
                     {cmd.message && (
-                      <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                      <span className="block sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
                         — {cmd.message}
                       </span>
                     )}

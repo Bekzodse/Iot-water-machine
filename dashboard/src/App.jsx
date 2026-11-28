@@ -24,6 +24,19 @@ function sortDevices(list) {
   return [...list].sort((a, b) => (a.deviceId || '').localeCompare(b.deviceId || ''));
 }
 
+function mergeTelemetryPoints(existing, incoming) {
+  const byTimestamp = new Map();
+  for (const pt of existing || []) {
+    if (pt?.timestamp) byTimestamp.set(pt.timestamp, pt);
+  }
+  for (const pt of incoming || []) {
+    if (pt?.timestamp) byTimestamp.set(pt.timestamp, pt);
+  }
+  return Array.from(byTimestamp.values())
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+    .slice(-MAX_HISTORY_POINTS);
+}
+
 export default function App() {
   const [isDark, setIsDark] = useState(() => {
     const saved = localStorage.getItem('theme');
@@ -44,6 +57,30 @@ export default function App() {
   const toastSeqRef = useRef(0);
   const bufferedToastBatchRef = useRef({});
   const ackedCommandIdsRef = useRef(new Set());
+  const timersRef = useRef(new Set());
+  const selectedDeviceIdRef = useRef(null);
+  selectedDeviceIdRef.current = selectedDeviceId;
+
+  const scheduleTimeout = useCallback((fn, delayMs) => {
+    const handle = setTimeout(() => {
+      timersRef.current.delete(handle);
+      fn();
+    }, delayMs);
+    timersRef.current.add(handle);
+    return handle;
+  }, []);
+
+  // Clear any pending timers on unmount
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((handle) => clearTimeout(handle));
+      timersRef.current.clear();
+      Object.values(bufferedToastBatchRef.current).forEach((entry) => {
+        if (entry?.timer) clearTimeout(entry.timer);
+      });
+      bufferedToastBatchRef.current = {};
+    };
+  }, []);
 
   // Sync dark/light class on <html>
   useEffect(() => {
@@ -56,16 +93,39 @@ export default function App() {
     localStorage.setItem('theme', isDark ? 'dark' : 'light');
   }, [isDark]);
 
-  const addToast = useCallback((title, message, variant = 'success') => {
-    const id = ++toastSeqRef.current;
-    setToasts((prev) => [...prev.slice(-3), { id, title, message, variant }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  }, []);
+  const addToast = useCallback(
+    (title, message, variant = 'success') => {
+      const id = ++toastSeqRef.current;
+      setToasts((prev) => [...prev.slice(-3), { id, title, message, variant }]);
+      scheduleTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    [scheduleTimeout]
+  );
 
   const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const refreshSelectedHistory = useCallback(async (deviceId) => {
+    if (!deviceId) return;
+    try {
+      const [records, cmdLogs] = await Promise.all([
+        fetchDeviceTelemetry(deviceId, MAX_HISTORY_POINTS),
+        fetchDeviceCommands(deviceId, MAX_COMMANDS),
+      ]);
+      setTelemetryByDevice((prev) => ({
+        ...prev,
+        [deviceId]: mergeTelemetryPoints(prev[deviceId], records || []),
+      }));
+      setCommandsByDevice((prev) => ({
+        ...prev,
+        [deviceId]: cmdLogs || [],
+      }));
+    } catch {
+      // ignore background refresh error
+    }
   }, []);
 
   const loadInitialState = useCallback(async () => {
@@ -77,16 +137,24 @@ export default function App() {
       const sorted = sortDevices(deviceList || []);
       setDevices(sorted);
       setAlerts(alertList || []);
-      setSelectedDeviceId((prev) => {
-        if (prev && sorted.some((d) => d.deviceId === prev)) return prev;
-        return sorted.length > 0 ? sorted[0].deviceId : null;
-      });
+
+      const activeId =
+        selectedDeviceIdRef.current && sorted.some((d) => d.deviceId === selectedDeviceIdRef.current)
+          ? selectedDeviceIdRef.current
+          : sorted.length > 0
+          ? sorted[0].deviceId
+          : null;
+
+      setSelectedDeviceId(activeId);
+      if (activeId) {
+        refreshSelectedHistory(activeId);
+      }
     } catch (err) {
       addToast('Backend Unreachable', err.message, 'error');
     } finally {
       setLoadingInitial(false);
     }
-  }, [addToast]);
+  }, [addToast, refreshSelectedHistory]);
 
   useEffect(() => {
     loadInitialState();
@@ -106,7 +174,7 @@ export default function App() {
         if (cancelled) return;
         setTelemetryByDevice((prev) => ({
           ...prev,
-          [selectedDeviceId]: records || [],
+          [selectedDeviceId]: mergeTelemetryPoints(prev[selectedDeviceId], records || []),
         }));
         setCommandsByDevice((prev) => ({
           ...prev,
@@ -138,7 +206,7 @@ export default function App() {
       if (batches[deviceId].timer) {
         clearTimeout(batches[deviceId].timer);
       }
-      batches[deviceId].timer = setTimeout(() => {
+      batches[deviceId].timer = scheduleTimeout(() => {
         const count = batches[deviceId]?.count || 1;
         delete batches[deviceId];
         addToast(
@@ -148,7 +216,7 @@ export default function App() {
         );
       }, 900);
     },
-    [addToast]
+    [addToast, scheduleTimeout]
   );
 
   // Real-time WebSocket handlers
@@ -161,16 +229,31 @@ export default function App() {
         if (idx === -1) {
           return sortDevices([...prev, deviceUpdate]);
         }
+        const current = prev[idx];
+        // Never regress a newer live snapshot when an older buffered replay arrives
+        if (
+          deviceUpdate.buffered &&
+          current.lastSeen &&
+          deviceUpdate.lastSeen &&
+          new Date(deviceUpdate.lastSeen).getTime() < new Date(current.lastSeen).getTime()
+        ) {
+          const next = [...prev];
+          next[idx] = {
+            ...current,
+            bufferedRecordsCount:
+              deviceUpdate.bufferedRecordsCount ?? current.bufferedRecordsCount,
+          };
+          return next;
+        }
         const next = [...prev];
-        next[idx] = { ...next[idx], ...deviceUpdate };
+        next[idx] = { ...current, ...deviceUpdate };
         return next;
       });
 
       setSelectedDeviceId((prev) => prev || deviceUpdate.deviceId);
 
-      // Append point to rolling 30-point chart history in strict chronological order
+      // Deduplicate & append point to rolling 30-point chart history in chronological order
       setTelemetryByDevice((prev) => {
-        const existing = prev[deviceUpdate.deviceId] || [];
         const point = {
           deviceId: deviceUpdate.deviceId,
           waterLevel: deviceUpdate.waterLevel,
@@ -181,46 +264,14 @@ export default function App() {
           sensorError: Boolean(deviceUpdate.sensorError),
           timestamp: deviceUpdate.lastSeen || new Date().toISOString(),
         };
-        const merged = [...existing, point].sort(
-          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-        );
         return {
           ...prev,
-          [deviceUpdate.deviceId]: merged.slice(-MAX_HISTORY_POINTS),
+          [deviceUpdate.deviceId]: mergeTelemetryPoints(prev[deviceUpdate.deviceId], [point]),
         };
       });
 
       if (deviceUpdate.buffered) {
         notifyBufferedRecovery(deviceUpdate.deviceId);
-      }
-
-      // Mirror backend alert resolution in UI when thresholds recover
-      const normalTemp =
-        typeof deviceUpdate.temperature === 'number' &&
-        deviceUpdate.temperature >= -10 &&
-        deviceUpdate.temperature <= 60;
-      const sensorHealthy = !deviceUpdate.sensorError && normalTemp;
-
-      if (
-        (typeof deviceUpdate.waterLevel === 'number' && deviceUpdate.waterLevel > 20) ||
-        (typeof deviceUpdate.tds === 'number' && deviceUpdate.tds <= 75) ||
-        sensorHealthy
-      ) {
-        setAlerts((prev) =>
-          prev.map((a) => {
-            if (a.deviceId !== deviceUpdate.deviceId || a.resolved) return a;
-            if (a.type === 'LOW_WATER' && deviceUpdate.waterLevel > 20) {
-              return { ...a, resolved: true };
-            }
-            if (a.type === 'HIGH_TDS' && deviceUpdate.tds <= 75) {
-              return { ...a, resolved: true };
-            }
-            if (a.type === 'SENSOR_FAULT' && sensorHealthy) {
-              return { ...a, resolved: true };
-            }
-            return a;
-          })
-        );
       }
     },
     [notifyBufferedRecovery]
@@ -238,6 +289,7 @@ export default function App() {
             deviceId: statusUpdate.deviceId,
             location: 'Tashkent',
             status: statusUpdate.status,
+            waterLevel: null,
             lastSeen: statusUpdate.lastSeen,
             locked: false,
           },
@@ -251,26 +303,25 @@ export default function App() {
       };
       return next;
     });
-
-    if ((statusUpdate.status || '').toUpperCase() === 'ONLINE') {
-      setAlerts((prev) =>
-        prev.map((a) =>
-          a.deviceId === statusUpdate.deviceId && a.type === 'DEVICE_OFFLINE' && !a.resolved
-            ? { ...a, resolved: true }
-            : a
-        )
-      );
-    }
   }, []);
 
   const handleAlertMessage = useCallback(
     (alertMsg) => {
       if (!alertMsg) return;
       setAlerts((prev) => {
-        const filtered = alertMsg.id != null ? prev.filter((a) => a.id !== alertMsg.id) : prev;
-        return [alertMsg, ...filtered].slice(0, MAX_ALERTS);
+        if (alertMsg.id != null) {
+          const existingIdx = prev.findIndex((a) => a.id === alertMsg.id);
+          if (existingIdx !== -1) {
+            const updated = [...prev];
+            updated[existingIdx] = alertMsg;
+            return updated;
+          }
+        }
+        return [alertMsg, ...prev].slice(0, MAX_ALERTS);
       });
-      addToast(`${alertMsg.type} — ${alertMsg.deviceId}`, alertMsg.message, 'warning');
+      if (!alertMsg.resolved) {
+        addToast(`${alertMsg.type} — ${alertMsg.deviceId}`, alertMsg.message, 'warning');
+      }
     },
     [addToast]
   );
@@ -288,7 +339,10 @@ export default function App() {
       setPendingCommands((prev) => {
         const current = prev[deviceId];
         if (!current) return prev;
-        if (current.commandId === commandId || current.action === action) {
+        if (
+          current.commandId === commandId ||
+          (current.commandId == null && current.action === action)
+        ) {
           const next = { ...prev };
           delete next[deviceId];
           return next;
@@ -301,7 +355,7 @@ export default function App() {
         ...prev,
         [deviceId]: { commandId, action, status },
       }));
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setRecentAcks((prev) => {
           if (prev[deviceId]?.commandId !== commandId) return prev;
           const next = { ...prev };
@@ -327,7 +381,7 @@ export default function App() {
         isExecuted ? 'success' : 'error'
       );
     },
-    [addToast]
+    [addToast, scheduleTimeout]
   );
 
   const { connected } = useTelemetrySocket({
@@ -335,6 +389,7 @@ export default function App() {
     onStatus: handleStatusMessage,
     onAlert: handleAlertMessage,
     onAck: handleAckMessage,
+    onReconnect: loadInitialState,
   });
 
   const handleSendCommand = useCallback(
@@ -389,13 +444,29 @@ export default function App() {
         });
 
         // Fallback timeout if device drops before returning ACK
-        setTimeout(() => {
+        scheduleTimeout(() => {
+          let timedOut = false;
           setPendingCommands((prev) => {
             if (prev[deviceId]?.commandId !== cmdId) return prev;
+            timedOut = true;
             const next = { ...prev };
             delete next[deviceId];
             return next;
           });
+          if (timedOut) {
+            setCommandsByDevice((prev) => {
+              const list = prev[deviceId] || [];
+              return {
+                ...prev,
+                [deviceId]: list.map((c) =>
+                  c.commandId === cmdId && c.status === 'PENDING'
+                    ? { ...c, status: 'FAILED', message: 'Timed out waiting for device ACK' }
+                    : c
+                ),
+              };
+            });
+            addToast(`ACK Timeout (${action})`, `${deviceId}: No confirmation received within 25s.`, 'warning');
+          }
         }, 25000);
       } catch (err) {
         setPendingCommands((prev) => {
@@ -406,7 +477,7 @@ export default function App() {
         addToast(`Command Failed (${action})`, `${deviceId}: ${err.message}`, 'error');
       }
     },
-    [addToast]
+    [addToast, scheduleTimeout]
   );
 
   const selectedDevice = useMemo(
@@ -498,7 +569,7 @@ export default function App() {
               </div>
 
               {loadingInitial ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                   {[1, 2, 3].map((n) => (
                     <div
                       key={n}
@@ -517,7 +588,7 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                   {devices.map((device) => (
                     <MachineCard
                       key={device.deviceId}

@@ -19,6 +19,7 @@ import java.util.List;
 public class DeviceAnalyticsService {
 
     private static final int FORECAST_SAMPLE_SIZE = 15;
+    private static final long MAX_INTERVAL_SEC = 7200L; // Skip multi-hour offline gaps
 
     private final TelemetryRecordRepository telemetryRecordRepository;
     private final PricingProperties pricingProperties;
@@ -43,6 +44,7 @@ public class DeviceAnalyticsService {
 
         long bufferedCount = telemetryRecordRepository.countByDeviceIdAndBufferedTrue(deviceId);
         long pricePerLiter = pricingProperties.getUzsPerLiter();
+        double tankCapacity = pricingProperties.getTankCapacityLiters();
         double litersSold = device.getLitersSold() != null ? Math.max(0.0, device.getLitersSold()) : 0.0;
         long dailyRevenueUzs = Math.round(litersSold * pricePerLiter);
 
@@ -59,7 +61,7 @@ public class DeviceAnalyticsService {
                 continue;
             }
             long dtSec = Duration.between(prev.getTimestamp(), curr.getTimestamp()).getSeconds();
-            if (dtSec <= 0) {
+            if (dtSec <= 0 || dtSec > MAX_INTERVAL_SEC) {
                 continue;
             }
 
@@ -75,19 +77,31 @@ public class DeviceAnalyticsService {
                 continue;
             }
 
+            double soldDelta = (prev.getLitersSold() != null && curr.getLitersSold() != null
+                    && curr.getLitersSold() > prev.getLitersSold())
+                    ? (curr.getLitersSold() - prev.getLitersSold())
+                    : 0.0;
+
             double deltaLiters;
-            if (prev.getLitersSold() != null && curr.getLitersSold() != null
-                    && curr.getLitersSold() >= prev.getLitersSold()) {
-                deltaLiters = curr.getLitersSold() - prev.getLitersSold();
+            double effectiveDropPct = dropPct;
+            if (soldDelta > 0.0) {
+                deltaLiters = soldDelta;
+                if (effectiveDropPct == 0.0 && tankCapacity > 0.0) {
+                    effectiveDropPct = (soldDelta / tankCapacity) * 100.0;
+                }
             } else {
-                deltaLiters = (dropPct / 100.0) * pricingProperties.getTankCapacityLiters();
+                deltaLiters = (dropPct / 100.0) * tankCapacity;
             }
 
-            totalDropPct += dropPct;
+            totalDropPct += effectiveDropPct;
             totalLitersConsumed += deltaLiters;
             totalElapsedSec += dtSec;
             validIntervals++;
         }
+
+        boolean isOnline = "ONLINE".equalsIgnoreCase(device.getStatus());
+        boolean isLocked = Boolean.TRUE.equals(device.getLocked());
+        Double currentWaterLevel = device.getWaterLevel();
 
         Double ratePctPerHour = null;
         Double rateLitersPerHour = null;
@@ -95,16 +109,20 @@ public class DeviceAnalyticsService {
 
         if (validIntervals > 0 && totalElapsedSec > 0) {
             double hours = totalElapsedSec / 3600.0;
-            ratePctPerHour = round2(totalDropPct / hours);
-            rateLitersPerHour = round2(totalLitersConsumed / hours);
+            double rawRatePctPerHour = totalDropPct / hours;
+            double rawRateLitersPerHour = totalLitersConsumed / hours;
+            ratePctPerHour = round2(rawRatePctPerHour);
+            rateLitersPerHour = round2(rawRateLitersPerHour);
 
-            boolean isOnline = "ONLINE".equalsIgnoreCase(device.getStatus());
-            boolean isLocked = Boolean.TRUE.equals(device.getLocked());
-            Double currentWaterLevel = device.getWaterLevel();
-
-            if (isOnline && !isLocked && currentWaterLevel != null && ratePctPerHour > 0.0) {
-                estimatedHoursRemaining = round2(Math.max(0.0, currentWaterLevel) / ratePctPerHour);
+            if (isOnline && !isLocked && currentWaterLevel != null) {
+                if (currentWaterLevel <= 0.0) {
+                    estimatedHoursRemaining = 0.0;
+                } else if (rawRatePctPerHour > 0.0) {
+                    estimatedHoursRemaining = round2(currentWaterLevel / rawRatePctPerHour);
+                }
             }
+        } else if (isOnline && !isLocked && currentWaterLevel != null && currentWaterLevel <= 0.0) {
+            estimatedHoursRemaining = 0.0;
         }
 
         return new DeviceAnalyticsDto(

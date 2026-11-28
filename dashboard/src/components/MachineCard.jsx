@@ -12,11 +12,18 @@ import {
   Clock,
   Banknote,
   CheckCircle2,
+  XCircle,
   AlertOctagon,
   DatabaseBackup,
 } from 'lucide-react';
 
 function getWaterBarStyle(level) {
+  if (level === null) {
+    return {
+      bar: 'bg-slate-400',
+      text: 'text-slate-500 dark:text-slate-400',
+    };
+  }
   if (level < 15) {
     return {
       bar: 'bg-rose-500',
@@ -35,13 +42,15 @@ function getWaterBarStyle(level) {
   };
 }
 
-function formatTimeLeft(device) {
+function formatTimeLeft(device, waterLevel) {
   const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
   if (!isOnline) return 'Offline';
   if (device.locked) return 'Paused / Locked';
+  if (waterLevel !== null && waterLevel <= 0) return 'Empty (Refill needed)';
   if (typeof device.estimatedHoursRemaining !== 'number') return 'Calculating...';
   const hrs = device.estimatedHoursRemaining;
-  if (hrs < 0.1 && hrs > 0) {
+  if (hrs <= 0) return 'Empty (Refill needed)';
+  if (hrs < 0.1) {
     const mins = Math.max(1, Math.round(hrs * 60));
     return `~${hrs.toFixed(2)} hrs (~${mins}m)`;
   }
@@ -59,14 +68,17 @@ export default function MachineCard({
   const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
   const isLocked = Boolean(device.locked);
   const hasSensorError = Boolean(device.sensorError);
-  const waterLevel = typeof device.waterLevel === 'number' ? device.waterLevel : 0;
+  const waterLevel =
+    typeof device.waterLevel === 'number'
+      ? Math.max(0, Math.min(100, device.waterLevel))
+      : null;
   const tds = typeof device.tds === 'number' ? device.tds : null;
   const temperature = typeof device.temperature === 'number' ? device.temperature : null;
   const litersSold = typeof device.litersSold === 'number' ? device.litersSold : 0;
   const revenueUzs = typeof device.dailyRevenueUzs === 'number' ? device.dailyRevenueUzs : 0;
   const bufferedCount = typeof device.bufferedRecordsCount === 'number' ? device.bufferedRecordsCount : 0;
   const waterStyle = getWaterBarStyle(waterLevel);
-  const estimatedLiters = Math.round((waterLevel / 100) * 500);
+  const estimatedLiters = waterLevel !== null ? Math.round((waterLevel / 100) * 500) : null;
   const controlsDisabled = !isOnline || Boolean(pendingCommand);
 
   const handleActionClick = (event, action) => {
@@ -85,6 +97,7 @@ export default function MachineCard({
       tabIndex={0}
       onClick={() => onSelect(device.deviceId)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect(device.deviceId);
@@ -160,7 +173,11 @@ export default function MachineCard({
                   : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 ring-rose-500/30'
               }`}
             >
-              <CheckCircle2 className="h-3 w-3" />
+              {recentAck.status === 'EXECUTED' ? (
+                <CheckCircle2 className="h-3 w-3" />
+              ) : (
+                <XCircle className="h-3 w-3" />
+              )}
               {recentAck.action}: {recentAck.status === 'EXECUTED' ? 'Executed' : 'Failed'}
             </span>
           )}
@@ -175,16 +192,22 @@ export default function MachineCard({
             Tank Level
           </span>
           <span className={`font-bold tabular-nums ${waterStyle.text}`}>
-            {waterLevel.toFixed(1)}%{' '}
-            <span className="font-normal text-slate-400 dark:text-slate-500">
-              (~{estimatedLiters}L)
-            </span>
+            {waterLevel !== null ? (
+              <>
+                {waterLevel.toFixed(1)}%{' '}
+                <span className="font-normal text-slate-400 dark:text-slate-500">
+                  (~{estimatedLiters}L)
+                </span>
+              </>
+            ) : (
+              '—'
+            )}
           </span>
         </div>
         <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
           <div
             className={`h-full rounded-full transition-all duration-500 ease-out ${waterStyle.bar}`}
-            style={{ width: `${Math.max(0, Math.min(100, waterLevel))}%` }}
+            style={{ width: `${waterLevel !== null ? waterLevel : 0}%` }}
           />
         </div>
       </div>
@@ -258,7 +281,7 @@ export default function MachineCard({
             Est. Time Left:
           </span>
           <span className="font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
-            {formatTimeLeft(device)}
+            {formatTimeLeft(device, waterLevel)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
@@ -287,7 +310,7 @@ export default function MachineCard({
           {isLockPending ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span className="truncate">Pending ACK...</span>
+              <span className="truncate">ACK...</span>
             </>
           ) : (
             <>
@@ -306,7 +329,7 @@ export default function MachineCard({
           {isRebootPending ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span className="truncate">Pending ACK...</span>
+              <span className="truncate">ACK...</span>
             </>
           ) : (
             <>
@@ -325,7 +348,7 @@ export default function MachineCard({
           {isRefillPending ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              <span className="truncate">Pending ACK...</span>
+              <span className="truncate">ACK...</span>
             </>
           ) : (
             <>

@@ -1,0 +1,2088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Water Vending Telemetry System — IoT Project Presentation</title>
+  <style>
+    :root {
+      --bg-void: #040907;
+      --bg-deep: #07110d;
+      --bg-card: rgba(9, 22, 16, 0.78);
+      --bg-card-red: rgba(28, 10, 14, 0.72);
+      --green: #00e676;
+      --green-mid: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.16);
+      --green-border: rgba(0, 230, 118, 0.32);
+      --red: #ff3b5c;
+      --red-mid: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+      --red-border: rgba(255, 59, 92, 0.38);
+      --text-main: #f0fdf6;
+      --text-muted: #9eb7ab;
+      --text-dim: #647c71;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-void);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Ambient animated background grid & radial dual-color lighting */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 14% 20%, rgba(0, 230, 118, 0.12), transparent 42%),
+        radial-gradient(circle at 86% 80%, rgba(255, 59, 92, 0.11), transparent 44%),
+        radial-gradient(circle at 50% 50%, #07120d 0%, #030705 100%);
+    }
+
+    .ambient-grid {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.22;
+      background-image:
+        linear-gradient(rgba(16, 185, 129, 0.12) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(16, 185, 129, 0.12) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse at center, black 35%, transparent 82%);
+    }
+
+    /* Stage container */
+    .deck {
+      position: relative;
+      z-index: 1;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 36px 56px 76px 56px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateX(44px) scale(0.985);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+                  visibility 0.55s;
+      overflow: hidden;
+    }
+
+    .slide.prev {
+      transform: translateX(-44px) scale(0.985);
+    }
+
+    .slide.active {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(0) scale(1);
+    }
+
+    /* Staggered reveal animations for children on active slide */
+    .slide .anim {
+      opacity: 0;
+      transform: translateY(18px);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .slide.active .anim { opacity: 1; transform: translateY(0); }
+    .slide.active .d1 { transition-delay: 0.08s; }
+    .slide.active .d2 { transition-delay: 0.16s; }
+    .slide.active .d3 { transition-delay: 0.24s; }
+    .slide.active .d4 { transition-delay: 0.32s; }
+    .slide.active .d5 { transition-delay: 0.40s; }
+    .slide.active .d6 { transition-delay: 0.48s; }
+
+    /* Top slide header bar */
+    .slide-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 18px;
+      flex-shrink: 0;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--green);
+      background: rgba(0, 230, 118, 0.08);
+      border: 1px solid var(--green-border);
+      padding: 6px 14px;
+      border-radius: 999px;
+    }
+
+    .eyebrow.red {
+      color: var(--red);
+      background: rgba(255, 59, 92, 0.09);
+      border-color: var(--red-border);
+    }
+
+    .eyebrow.dual {
+      background: linear-gradient(90deg, rgba(0, 230, 118, 0.12), rgba(255, 59, 92, 0.12));
+      border-color: rgba(255, 255, 255, 0.18);
+      color: #e9fff4;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+      animation: pulseGlow 1.8s infinite ease-in-out;
+    }
+
+    .pulse-dot.red {
+      background: var(--red);
+      box-shadow: 0 0 10px var(--red);
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.55; }
+    }
+
+    @keyframes floatSlow {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+
+    @keyframes shimmerLine {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
+    }
+
+    @keyframes ledBlinkGreen {
+      0%, 82%, 100% { opacity: 1; box-shadow: 0 0 14px var(--green); }
+      90% { opacity: 0.35; box-shadow: 0 0 3px var(--green); }
+    }
+
+    @keyframes ledBlinkRed {
+      0%, 45%, 100% { opacity: 1; box-shadow: 0 0 16px var(--red); }
+      55%, 85% { opacity: 0.25; box-shadow: 0 0 2px var(--red); }
+    }
+
+    @keyframes tankDrain {
+      0% { height: 78%; background: linear-gradient(180deg, #00e676, #059669); }
+      55% { height: 22%; background: linear-gradient(180deg, #10b981, #047857); }
+      75% { height: 11%; background: linear-gradient(180deg, #ff3b5c, #b91c1c); }
+      92% { height: 95%; background: linear-gradient(180deg, #00e676, #059669); }
+      100% { height: 78%; background: linear-gradient(180deg, #00e676, #059669); }
+    }
+
+    @keyframes waveShift {
+      0% { stroke-dashoffset: 0; }
+      100% { stroke-dashoffset: -120; }
+    }
+
+    .slide-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-dim);
+      letter-spacing: 0.12em;
+    }
+
+    .slide-num strong {
+      color: var(--green);
+    }
+
+    h1.hero-title {
+      font-size: clamp(36px, 4.4vw, 62px);
+      font-weight: 800;
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+    }
+
+    h2.slide-title {
+      font-size: clamp(24px, 2.7vw, 38px);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: clamp(13px, 1.25vw, 17px);
+      color: var(--text-muted);
+      line-height: 1.45;
+      max-width: 780px;
+    }
+
+    .txt-green { color: var(--green); }
+    .txt-red { color: var(--red); }
+    .grad-title {
+      background: linear-gradient(95deg, #ffffff 10%, #7affbf 58%, #00e676 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .grad-dual {
+      background: linear-gradient(95deg, #ff5d78 0%, #ffffff 48%, #00e676 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* Visual Frame */
+    .visual-frame {
+      position: relative;
+      border-radius: 20px;
+      overflow: hidden;
+      border: 1px solid var(--green-border);
+      background: #040a07;
+      box-shadow:
+        0 20px 55px rgba(0, 0, 0, 0.65),
+        0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+        0 0 36px rgba(0, 230, 118, 0.09);
+    }
+
+    .visual-frame.red-glow {
+      border-color: var(--red-border);
+      box-shadow:
+        0 20px 55px rgba(0, 0, 0, 0.65),
+        0 0 36px rgba(255, 59, 92, 0.14);
+    }
+
+    .visual-frame.dual-glow {
+      border-color: rgba(255, 255, 255, 0.16);
+      box-shadow:
+        -18px 0 42px rgba(255, 59, 92, 0.16),
+        18px 0 42px rgba(0, 230, 118, 0.16),
+        0 24px 50px rgba(0, 0, 0, 0.72);
+    }
+
+    .visual-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .visual-frame.contain {
+      background: #030705;
+    }
+
+    .visual-frame.contain img {
+      object-fit: contain;
+      padding: 6px;
+    }
+
+    .slide.active .visual-frame img {
+      transform: scale(1.015);
+    }
+
+    .img-overlay-badge {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      backdrop-filter: blur(12px);
+      background: rgba(5, 13, 10, 0.82);
+      border: 1px solid var(--green-border);
+      color: #d6ffea;
+    }
+
+    .pill.red {
+      background: rgba(26, 7, 11, 0.85);
+      border-color: var(--red-border);
+      color: #ffd7df;
+    }
+
+    /* Glass Cards */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid rgba(16, 185, 129, 0.24);
+      border-radius: 16px;
+      padding: 16px 18px;
+      backdrop-filter: blur(14px);
+      transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(0, 230, 118, 0.55);
+      box-shadow: 0 10px 28px rgba(0, 230, 118, 0.1);
+    }
+
+    .card.red {
+      background: var(--bg-card-red);
+      border-color: rgba(255, 59, 92, 0.32);
+    }
+
+    .card.red:hover {
+      border-color: rgba(255, 59, 92, 0.65);
+      box-shadow: 0 10px 28px rgba(255, 59, 92, 0.14);
+    }
+
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #ffffff;
+    }
+
+    .card-body {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .icon-box {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 800;
+      flex-shrink: 0;
+      background: rgba(0, 230, 118, 0.14);
+      color: var(--green);
+      border: 1px solid rgba(0, 230, 118, 0.35);
+    }
+
+    .icon-box.red {
+      background: rgba(255, 59, 92, 0.15);
+      color: var(--red);
+      border-color: rgba(255, 59, 92, 0.4);
+    }
+
+    /* Layout Helpers */
+    .slide-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      height: 100%;
+      align-items: stretch;
+    }
+
+    .grid-hero {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 32px;
+      height: 100%;
+      align-items: center;
+    }
+
+    .grid-asymmetric {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      height: 100%;
+      align-items: stretch;
+    }
+
+    .grid-asymmetric-rev {
+      display: grid;
+      grid-template-columns: 0.92fr 1.08fr;
+      gap: 24px;
+      height: 100%;
+      align-items: stretch;
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: center;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 8px;
+    }
+
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(0, 230, 118, 0.1);
+      border: 1px solid rgba(0, 230, 118, 0.28);
+      color: #a7f3d0;
+    }
+
+    .chip.red {
+      background: rgba(255, 59, 92, 0.11);
+      border-color: rgba(255, 59, 92, 0.34);
+      color: #fecdd3;
+    }
+
+    .chip.neutral {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.15);
+      color: #e2e8f0;
+    }
+
+    /* Slide 1 Hero specifics */
+    .hero-bg-image {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      overflow: hidden;
+    }
+
+    .hero-bg-image img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 65% center;
+      opacity: 0.92;
+      filter: contrast(1.06) saturate(1.08);
+    }
+
+    .hero-bg-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        95deg,
+        rgba(4, 9, 7, 0.96) 0%,
+        rgba(4, 9, 7, 0.86) 44%,
+        rgba(4, 9, 7, 0.25) 75%,
+        rgba(4, 9, 7, 0.45) 100%
+      );
+    }
+
+    .hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 26px;
+      max-width: 650px;
+    }
+
+    .metric-box {
+      background: rgba(7, 19, 14, 0.82);
+      border: 1px solid var(--green-border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      backdrop-filter: blur(10px);
+    }
+
+    .metric-box.red {
+      border-color: var(--red-border);
+      background: rgba(26, 8, 12, 0.78);
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--green);
+      line-height: 1.1;
+    }
+
+    .metric-box.red .metric-val {
+      color: var(--red);
+    }
+
+    .metric-lbl {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    /* Slide 4 SVG Architecture Canvas */
+    .arch-wrapper {
+      flex: 1;
+      min-height: 0;
+      background: rgba(6, 16, 12, 0.78);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 20px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.55);
+    }
+
+    .arch-svg {
+      width: 100%;
+      height: 100%;
+      max-height: 455px;
+    }
+
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-swatch {
+      width: 18px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .legend-swatch.red {
+      background: var(--red);
+      box-shadow: 0 0 8px var(--red);
+    }
+
+    /* Slide 5 Pinout Table */
+    .pin-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 6px;
+    }
+
+    .pin-table th {
+      text-align: left;
+      padding: 7px 10px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--green);
+      border-bottom: 1px solid rgba(0, 230, 118, 0.28);
+    }
+
+    .pin-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      color: #e6f6ee;
+    }
+
+    .pin-code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(0, 230, 118, 0.13);
+      color: var(--green);
+    }
+
+    .pin-code.red {
+      background: rgba(255, 59, 92, 0.15);
+      color: var(--red);
+    }
+
+    /* Slide 6 Tech Stack Grid */
+    .lang-ribbon {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .lang-pill {
+      background: linear-gradient(145deg, rgba(11, 28, 20, 0.9), rgba(6, 15, 11, 0.9));
+      border: 1px solid var(--green-border);
+      border-radius: 12px;
+      padding: 9px 8px;
+      text-align: center;
+      transition: transform 0.25s ease, border-color 0.25s ease;
+    }
+
+    .lang-pill.red-accent {
+      border-color: var(--red-border);
+      background: linear-gradient(145deg, rgba(32, 10, 16, 0.88), rgba(14, 6, 9, 0.9));
+    }
+
+    .lang-pill:hover {
+      transform: translateY(-3px);
+    }
+
+    .lang-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--green);
+    }
+
+    .lang-pill.red-accent .lang-name {
+      color: var(--red);
+    }
+
+    .lang-role {
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .tech-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .tech-col {
+      background: var(--bg-card);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 16px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .tech-col.red-col {
+      background: var(--bg-card-red);
+      border-color: rgba(255, 59, 92, 0.34);
+    }
+
+    .tech-col h3 {
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .tech-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex: 1;
+      gap: 10px;
+      font-size: 12.4px;
+      color: #d8efe3;
+    }
+
+    .tech-list li {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 8px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+    }
+
+    .tech-list strong {
+      color: #ffffff;
+      font-size: 12.8px;
+    }
+
+    .tech-list span {
+      color: var(--text-muted);
+      font-size: 11.2px;
+    }
+
+    /* Slide 8 Closed-loop Pipeline */
+    .loop-steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .loop-step {
+      position: relative;
+      background: rgba(8, 22, 16, 0.88);
+      border: 1px solid rgba(0, 230, 118, 0.28);
+      border-radius: 12px;
+      padding: 10px 9px;
+      text-align: center;
+    }
+
+    .loop-step.alert {
+      background: rgba(34, 9, 15, 0.88);
+      border-color: rgba(255, 59, 92, 0.45);
+    }
+
+    .loop-num {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--green);
+      margin-bottom: 3px;
+    }
+
+    .loop-step.alert .loop-num { color: var(--red); }
+
+    .loop-step strong {
+      display: block;
+      font-size: 11.5px;
+      color: #fff;
+      margin-bottom: 2px;
+    }
+
+    .loop-step span {
+      font-size: 10px;
+      color: var(--text-muted);
+      line-height: 1.3;
+      display: block;
+    }
+
+    /* Slide 9 Animated Storyboard */
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .scenario-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .scenario-card.red {
+      background: var(--bg-card-red);
+      border-color: rgba(255, 59, 92, 0.38);
+    }
+
+    .scenario-viz {
+      height: 145px;
+      border-radius: 12px;
+      background: rgba(3, 9, 7, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      padding: 10px;
+    }
+
+    .tank-shell {
+      width: 66px;
+      height: 112px;
+      border-radius: 10px;
+      border: 2px solid rgba(0, 230, 118, 0.55);
+      background: rgba(255, 255, 255, 0.03);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: flex-end;
+    }
+
+    .tank-water {
+      width: 100%;
+      animation: tankDrain 7s infinite ease-in-out;
+      box-shadow: 0 0 18px rgba(0, 230, 118, 0.4);
+    }
+
+    .led-pair {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .led-bulb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+    }
+
+    .led-bulb.green {
+      background: var(--green);
+      animation: ledBlinkGreen 2.4s infinite;
+    }
+
+    .led-bulb.red {
+      background: var(--red);
+      animation: ledBlinkRed 1.5s infinite;
+    }
+
+    /* Slide 10 Closing Hero */
+    .roadmap-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+
+    .phase-card {
+      background: rgba(7, 19, 14, 0.86);
+      border: 1px solid rgba(0, 230, 118, 0.3);
+      border-radius: 15px;
+      padding: 14px 16px;
+      backdrop-filter: blur(12px);
+    }
+
+    .phase-card.red-phase {
+      background: rgba(28, 9, 14, 0.84);
+      border-color: rgba(255, 59, 92, 0.4);
+    }
+
+    .phase-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 800;
+      color: var(--green);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .phase-card.red-phase .phase-badge { color: var(--red); }
+
+    .phase-card h4 {
+      font-size: 14px;
+      font-weight: 800;
+      margin: 5px 0 4px;
+      color: #ffffff;
+    }
+
+    .phase-card p {
+      font-size: 11.8px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* Bottom Navigation HUD */
+    .hud {
+      position: fixed;
+      left: 28px;
+      right: 28px;
+      bottom: 16px;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: rgba(6, 14, 11, 0.84);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 14px;
+      padding: 8px 16px;
+      backdrop-filter: blur(16px);
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.55);
+    }
+
+    .hud-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #d8f5e6;
+      white-space: nowrap;
+    }
+
+    .hud-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .hud-dot {
+      width: 24px;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: none;
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .hud-dot:hover {
+      background: rgba(0, 230, 118, 0.5);
+    }
+
+    .hud-dot.active {
+      width: 40px;
+      background: linear-gradient(90deg, var(--green), var(--red));
+      box-shadow: 0 0 12px rgba(0, 230, 118, 0.55);
+    }
+
+    .hud-controls {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .hud-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #e9fff4;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .hud-btn:hover {
+      background: rgba(0, 230, 118, 0.16);
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .hud-btn.active-toggle {
+      background: rgba(255, 59, 92, 0.2);
+      border-color: var(--red);
+      color: #ffd7df;
+    }
+
+    /* Speaker Notes Drawer */
+    .notes-drawer {
+      position: fixed;
+      left: 50%;
+      bottom: 70px;
+      transform: translateX(-50%) translateY(20px);
+      width: min(860px, 92vw);
+      background: rgba(5, 13, 10, 0.95);
+      border: 1px solid var(--green-border);
+      border-radius: 16px;
+      padding: 16px 20px;
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.78);
+    }
+
+    .notes-drawer.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .notes-header {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--green);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+
+    .notes-text {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: #e6f6ee;
+    }
+
+    /* Overview Grid Overlay */
+    .overview-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(3, 8, 6, 0.95);
+      backdrop-filter: blur(18px);
+      padding: 36px 48px;
+      display: none;
+      flex-direction: column;
+      gap: 20px;
+      overflow-y: auto;
+    }
+
+    .overview-modal.open {
+      display: flex;
+    }
+
+    .overview-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .overview-tile {
+      background: rgba(9, 22, 16, 0.9);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 14px;
+      padding: 14px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .overview-tile:hover, .overview-tile.current {
+      border-color: var(--green);
+      box-shadow: 0 0 22px rgba(0, 230, 118, 0.22);
+      transform: translateY(-2px);
+    }
+
+    .overview-tile .num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--red);
+    }
+
+    .overview-tile .title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .overview-tile .desc {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Print / PDF Export Mode (16:9 Landscape) */
+    @media print {
+      @page { size: landscape; margin: 0; }
+      html, body { overflow: visible; height: auto; background: #040907; }
+      .hud, .notes-drawer, .overview-modal { display: none !important; }
+      .deck { width: 100%; height: auto; overflow: visible; }
+      .slide {
+        position: relative !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        transform: none !important;
+        page-break-after: always;
+        break-after: page;
+        height: 100vh;
+        width: 100vw;
+      }
+      .slide .anim { opacity: 1 !important; transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-bg"></div>
+  <div class="ambient-grid"></div>
+
+  <main class="deck" id="deck">
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 1: HERO COVER -->
+    <!-- =================================================================== -->
+    <section class="slide active" data-title="Smart Water Vending Telemetry System" data-note="Welcome professor! Today I present the Smart Water Vending Telemetry System — a production-grade hybrid IoT platform built for Tashkent's water kiosks, combining real ESP32 hardware firmware, Python digital twins, secure MQTT telemetry, Spring Boot analytics, a live Leaflet dashboard, and an Uzbek Telegram operations bot.">
+      <div class="hero-bg-image">
+        <img src="assets/slide1_hero_kiosk.jpg" alt="Smart Water Vending IoT Kiosk Hero" />
+        <div class="hero-bg-scrim"></div>
+      </div>
+
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual">
+          <span class="pulse-dot"></span>
+          <span>HYBRID IOT PLATFORM</span>
+          <span class="pulse-dot red"></span>
+          <span>TASHKENT SMART WATER FLEET</span>
+        </div>
+        <div class="slide-num"><strong>01</strong> / 10</div>
+      </div>
+
+      <div class="slide-body">
+        <div style="max-width: 680px;">
+          <h1 class="hero-title anim d2">
+            <span class="grad-title">Smart Water Vending</span><br />
+            <span style="color:#ffffff;">Telemetry</span> <span class="txt-red">&amp;</span> <span class="txt-green">Control</span>
+          </h1>
+          <p class="subtitle anim d3" style="margin-top: 16px;">
+            An end-to-end <strong>Hybrid IoT Ecosystem</strong> combining virtual &amp; hardware <strong>ESP32</strong> nodes,
+            authenticated <strong>MQTT</strong> messaging, <strong>Spring Boot</strong> analytics, a real-time
+            <strong>React Leaflet</strong> operations map, and automated <strong>Telegram</strong> alerting.
+          </p>
+
+          <div class="tag-row anim d4" style="margin-top: 18px;">
+            <span class="chip">ESP32 + C++ Firmware</span>
+            <span class="chip">MQTT QoS 1 + ACL + LWT</span>
+            <span class="chip">Spring Boot 3.3 + Java 21</span>
+            <span class="chip red">Live High-TDS &amp; Low-Water Alerts</span>
+            <span class="chip">Closed-Loop Command ACK</span>
+            <span class="chip red">SQLite Offline Resilience</span>
+          </div>
+
+          <div class="hero-metrics anim d5">
+            <div class="metric-box">
+              <div class="metric-val">8</div>
+              <div class="metric-lbl">Docker Microservices</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val">4</div>
+              <div class="metric-lbl">Live Tashkent Nodes</div>
+            </div>
+            <div class="metric-box red">
+              <div class="metric-val">&lt;1s</div>
+              <div class="metric-lbl">Alert &amp; ACK Latency</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val">500</div>
+              <div class="metric-lbl">UZS / Liter Pricing</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="anim d6" style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--text-muted);">
+        <span>University IoT Engineering Project Defense • Full-Stack Hardware-in-the-Loop System</span>
+        <span style="font-family:var(--font-mono); color:var(--green);">Press → or Space to navigate • N for Notes</span>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 2: WHY THIS PROJECT IS NEEDED (PROBLEM VS SOLUTION) -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Why It Matters: Blind Operations vs. Smart IoT" data-note="Why do we need this system? Across Tashkent, street water kiosks sell drinking water at 500 UZS per liter, yet most operate completely blind: owners don't know when a tank runs dry, when filter failure causes dangerous TDS spikes above 80 ppm, or when a machine goes offline. Our IoT platform turns every blind kiosk into a continuously monitored smart node.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual">
+          <span class="pulse-dot red"></span>
+          <span>THE PROBLEM</span>
+          <span style="opacity:.45;">VS</span>
+          <span class="pulse-dot"></span>
+          <span>THE IOT SOLUTION</span>
+        </div>
+        <div class="slide-num"><strong>02</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:14px;">
+        <h2 class="slide-title"><span class="grad-dual">Why This Project Is Needed</span></h2>
+        <p class="subtitle">Transforming blind street water vending kiosks into real-time, self-reporting smart IoT infrastructure.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-asymmetric">
+          <div class="visual-frame dual-glow contain anim d2">
+            <img src="assets/slide2_problem_vs_solution.jpg" alt="Legacy Disconnected Kiosk vs Smart IoT Kiosk" />
+            <div class="img-overlay-badge">
+              <span class="pill red"><span class="pulse-dot red"></span>Legacy Blind Kiosk</span>
+              <span class="pill"><span class="pulse-dot"></span>Smart Connected IoT Node</span>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card red anim d3">
+              <div class="card-title"><span class="icon-box red">!</span>Hidden Water Quality Risks</div>
+              <div class="card-body">When reverse-osmosis filters degrade, <strong>TDS spikes above 80 ppm</strong> go unnoticed for days — risking citizen health until manual inspection.</div>
+            </div>
+            <div class="card red anim d4">
+              <div class="card-title"><span class="icon-box red">✕</span>Dry Tanks &amp; Silent Outages</div>
+              <div class="card-body">Operators discover empty tanks or power/internet cuts only after customers complain — causing wasted refill trips and lost daily revenue.</div>
+            </div>
+            <div class="card anim d5">
+              <div class="card-title"><span class="icon-box">✓</span>Live Telemetry &amp; Automated Protection</div>
+              <div class="card-body">Continuous <strong>5-second sensor streams</strong> track tank level, TDS, temperature, and sales (<strong>500 UZS/L</strong>), instantly alerting technicians and enabling remote <strong>LOCK</strong> protection.</div>
+            </div>
+            <div class="card anim d6">
+              <div class="card-title"><span class="icon-box">⚡</span>Zero-Hardware-Cost Prototyping</div>
+              <div class="card-body">Hybrid Digital Twin + <strong>Wokwi ESP32</strong> firmware validates real hardware behavior before deploying physical PCBs across the city.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 3: GOALS, TARGET USERS & HOW PEOPLE USE IT -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Project Goals, Target Users & Daily Usage" data-note="Who benefits from this platform and how is it actually used every day? Four stakeholder groups interact directly with the ecosystem: Tashkent citizens buying safe water, fleet business owners monitoring UZS revenue and uptime, field technicians receiving instant Telegram alerts with GPS coordinates, and quality auditors reviewing PostgreSQL history.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow"><span class="pulse-dot"></span>GOALS, USERS &amp; REAL-WORLD VALUE</div>
+        <div class="slide-num"><strong>03</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:14px;">
+        <h2 class="slide-title">Who Needs It <span class="txt-green">&amp;</span> How People Use It</h2>
+        <p class="subtitle">Core objective: guarantee <strong>safe drinking water</strong>, <strong>100% fleet visibility</strong>, and <strong>instant closed-loop remote control</strong>.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-asymmetric-rev">
+          <div class="stack">
+            <div class="card anim d2">
+              <div class="card-title"><span class="icon-box">1</span>Tashkent Citizens (Consumers)</div>
+              <div class="card-body">Dispense clean filtered water (<strong>TDS &lt; 80 ppm</strong>) at <strong>500 UZS/L</strong>. If contamination hits, operators remotely <strong>LOCK</strong> the solenoid valve immediately to protect public health.</div>
+            </div>
+            <div class="card anim d3">
+              <div class="card-title"><span class="icon-box">2</span>Fleet Owners &amp; Operators</div>
+              <div class="card-body">Monitor all kiosks on an interactive <strong>Tashkent GPS map</strong>, track live daily revenue in <strong>UZS</strong>, inspect consumption rates (L/h), and send remote <code>LOCK / UNLOCK / REFILL / REBOOT</code> commands.</div>
+            </div>
+            <div class="card red anim d4">
+              <div class="card-title"><span class="icon-box red">3</span>Field Refill &amp; Maintenance Technicians</div>
+              <div class="card-body">Receive instant Uzbek <strong>Telegram alerts</strong> (<code>LOW_WATER</code>, <code>HIGH_TDS</code>, <code>SENSOR_FAULT</code>, <code>DEVICE_OFFLINE</code>) and predictive <em>"hours remaining"</em> forecasts to plan optimal refill routes.</div>
+            </div>
+            <div class="card anim d5">
+              <div class="card-title"><span class="icon-box">4</span>Municipal Quality &amp; Audit Teams</div>
+              <div class="card-body">Inspect full time-series telemetry, alert resolutions, and immutable <strong>Command ACK logs</strong> stored in PostgreSQL via Swagger OpenAPI.</div>
+            </div>
+          </div>
+
+          <div class="visual-frame anim d3">
+            <img src="assets/slide3_users_ecosystem.jpg" alt="4 Stakeholder Ecosystem Connected to Smart Water Kiosk" />
+            <div class="img-overlay-badge">
+              <span class="pill"><span class="pulse-dot"></span>Citizens • Operators • Audit DB</span>
+              <span class="pill red"><span class="pulse-dot red"></span>Instant Technician Dispatch</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 4: LIVE ANIMATED END-TO-END SYSTEM ARCHITECTURE -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="End-to-End Hybrid IoT Architecture" data-note="This animated architecture diagram shows the exact data flow running live right now. On the left, 3 Python simulators with SQLite offline buffers and 1 Wokwi ESP32 node publish authenticated MQTT telemetry. Mosquitto bridges the ESP32 from broker.emqx.io and enforces per-device ACLs. Spring Boot persists telemetry to PostgreSQL, evaluates 4 alert rules, computes revenue and depletion analytics, pushes live WebSocket updates to the React Dashboard, and sends alerts to the Telegram Bot. Commands flow in reverse with closed-loop ACK verification.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>LIVE SYSTEM ARCHITECTURE<span class="pulse-dot red"></span>6-LAYER DATA FLOW</div>
+        <div class="slide-num"><strong>04</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:12px;">
+        <h2 class="slide-title">End-to-End <span class="txt-green">Hybrid IoT</span> Architecture</h2>
+        <p class="subtitle">Decoupled event-driven microservices orchestrated via <strong>Docker Compose</strong> — real-time green telemetry &amp; red alert/control paths.</p>
+      </div>
+
+      <div class="arch-wrapper anim d2">
+        <svg class="arch-svg" viewBox="0 0 1160 452" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <filter id="glowG" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <filter id="glowR" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#0b2218"/>
+              <stop offset="100%" stop-color="#06120d"/>
+            </linearGradient>
+            <linearGradient id="boxR" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#280b12"/>
+              <stop offset="100%" stop-color="#120609"/>
+            </linearGradient>
+          </defs>
+
+          <!-- ANIMATED CONNECTION PATHS -->
+          <!-- Python Sims -> Mosquitto -->
+          <path id="pSimToBroker" d="M 225 110 C 268 110, 268 185, 312 185" stroke="#10b981" stroke-width="2.4" fill="none" opacity="0.65"/>
+          <!-- ESP32 -> EMQX Bridge -> Mosquitto -->
+          <path id="pEspToBroker" d="M 225 322 C 268 322, 268 232, 312 232" stroke="#00e676" stroke-width="2.4" stroke-dasharray="6 4" fill="none" opacity="0.75"/>
+          <!-- Mosquitto -> Spring Boot -->
+          <path id="pBrokerToBackend" d="M 505 200 L 575 200" stroke="#00e676" stroke-width="2.8" fill="none" opacity="0.75"/>
+          <!-- Spring Boot -> Mosquitto (Command/Alerts reverse) -->
+          <path id="pBackendToBroker" d="M 575 224 L 505 224" stroke="#ff3b5c" stroke-width="2.4" fill="none" opacity="0.75"/>
+          <!-- Spring Boot -> PostgreSQL -->
+          <path id="pBackendToDb" d="M 695 292 L 695 334" stroke="#10b981" stroke-width="2.4" fill="none" opacity="0.75"/>
+          <!-- Spring Boot -> React Dashboard (WS + REST) -->
+          <path id="pBackendToDash" d="M 815 170 C 865 170, 865 110, 915 110" stroke="#00e676" stroke-width="2.6" fill="none" opacity="0.78"/>
+          <!-- Dashboard -> Spring Boot (REST Command) -->
+          <path id="pDashToBackend" d="M 915 135 C 865 135, 865 190, 815 190" stroke="#ff3b5c" stroke-width="2.2" stroke-dasharray="5 4" fill="none" opacity="0.72"/>
+          <!-- Mosquitto -> Telegram Bot (Alert) routed cleanly below PostgreSQL -->
+          <path id="pBrokerToBot" d="M 410 290 C 410 438, 865 438, 915 335" stroke="#ff3b5c" stroke-width="2.4" fill="none" opacity="0.78"/>
+          <!-- Telegram Bot -> Spring Boot (REST Control) -->
+          <path id="pBotToBackend" d="M 915 295 C 862 295, 855 245, 815 245" stroke="#10b981" stroke-width="2" stroke-dasharray="4 4" fill="none" opacity="0.65"/>
+
+          <!-- MOVING GLOWING PACKETS -->
+          <circle r="5.5" fill="#00e676" filter="url(#glowG)">
+            <animateMotion dur="2.1s" repeatCount="indefinite"><mpath href="#pSimToBroker"/></animateMotion>
+          </circle>
+          <circle r="5.5" fill="#00e676" filter="url(#glowG)">
+            <animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#pEspToBroker"/></animateMotion>
+          </circle>
+          <circle r="5.5" fill="#00e676" filter="url(#glowG)">
+            <animateMotion dur="1.5s" repeatCount="indefinite"><mpath href="#pBrokerToBackend"/></animateMotion>
+          </circle>
+          <circle r="5.5" fill="#00e676" filter="url(#glowG)">
+            <animateMotion dur="1.9s" repeatCount="indefinite"><mpath href="#pBackendToDash"/></animateMotion>
+          </circle>
+          <circle r="5" fill="#10b981" filter="url(#glowG)">
+            <animateMotion dur="1.6s" repeatCount="indefinite"><mpath href="#pBackendToDb"/></animateMotion>
+          </circle>
+          <circle r="5.5" fill="#ff3b5c" filter="url(#glowR)">
+            <animateMotion dur="2.2s" repeatCount="indefinite"><mpath href="#pDashToBackend"/></animateMotion>
+          </circle>
+          <circle r="5.5" fill="#ff3b5c" filter="url(#glowR)">
+            <animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#pBackendToBroker"/></animateMotion>
+          </circle>
+          <circle r="6" fill="#ff3b5c" filter="url(#glowR)">
+            <animateMotion dur="3.0s" repeatCount="indefinite"><mpath href="#pBrokerToBot"/></animateMotion>
+          </circle>
+
+          <!-- TIER 1: EDGE LAYER -->
+          <g>
+            <rect x="16" y="24" width="210" height="172" rx="16" fill="url(#boxG)" stroke="#00e676" stroke-width="1.6"/>
+            <text x="32" y="50" fill="#00e676" font-size="11" font-weight="800" font-family="monospace">EDGE • PYTHON SIMULATORS</text>
+            <text x="32" y="74" fill="#ffffff" font-size="15" font-weight="800">vending-01 .. 03</text>
+            <text x="32" y="96" fill="#9eb7ab" font-size="11.5">• Chilonzor, Yunusobod, TTPU</text>
+            <text x="32" y="116" fill="#9eb7ab" font-size="11.5">• paho-mqtt v2 (QoS 1 + LWT)</text>
+            <text x="32" y="136" fill="#9eb7ab" font-size="11.5">• Local SQLite WAL Buffer</text>
+            <text x="32" y="156" fill="#9eb7ab" font-size="11.5">• Fault Injection &amp; ACK</text>
+            <rect x="32" y="168" width="142" height="18" rx="6" fill="rgba(0,230,118,0.14)"/>
+            <text x="41" y="181" fill="#00e676" font-size="10" font-weight="700" font-family="monospace">3 Docker Containers</text>
+          </g>
+
+          <g>
+            <rect x="16" y="226" width="210" height="172" rx="16" fill="url(#boxR)" stroke="#ff3b5c" stroke-width="1.6"/>
+            <text x="32" y="252" fill="#ff3b5c" font-size="11" font-weight="800" font-family="monospace">EDGE • REAL / WOKWI MCU</text>
+            <text x="32" y="276" fill="#ffffff" font-size="15" font-weight="800">ESP32 (vending-04)</text>
+            <text x="32" y="298" fill="#e2c2c9" font-size="11.5">• Amir Temur Square (GPS)</text>
+            <text x="32" y="318" fill="#e2c2c9" font-size="11.5">• HC-SR04 + DHT22 + TDS Pot</text>
+            <text x="32" y="338" fill="#e2c2c9" font-size="11.5">• Green/Red LEDs + 5L Button</text>
+            <text x="32" y="358" fill="#e2c2c9" font-size="11.5">• RAM Ring Buffer + EMQX</text>
+            <rect x="32" y="370" width="150" height="18" rx="6" fill="rgba(255,59,92,0.18)"/>
+            <text x="41" y="383" fill="#ff8fa3" font-size="10" font-weight="700" font-family="monospace">C++ Arduino Firmware</text>
+          </g>
+
+          <!-- TIER 2: MQTT BROKER -->
+          <g>
+            <rect x="312" y="122" width="194" height="168" rx="16" fill="url(#boxG)" stroke="#00e676" stroke-width="2"/>
+            <text x="328" y="148" fill="#00e676" font-size="11" font-weight="800" font-family="monospace">MESSAGING BROKER</text>
+            <text x="328" y="172" fill="#ffffff" font-size="16" font-weight="800">Eclipse Mosquitto 2</text>
+            <text x="328" y="196" fill="#9eb7ab" font-size="11.5">• allow_anonymous = false</text>
+            <text x="328" y="216" fill="#9eb7ab" font-size="11.5">• bcrypt Auth + Dynamic ACL</text>
+            <text x="328" y="236" fill="#9eb7ab" font-size="11.5">• Retained LWT (OFFLINE)</text>
+            <text x="328" y="256" fill="#9eb7ab" font-size="11.5">• Bridge ↔ broker.emqx.io</text>
+            <text x="328" y="276" fill="#00e676" font-size="10.5" font-weight="700" font-family="monospace">Port 1883 • 5 Topics</text>
+          </g>
+
+          <!-- TIER 3: SPRING BOOT BACKEND -->
+          <g>
+            <rect x="576" y="96" width="238" height="196" rx="16" fill="url(#boxG)" stroke="#00e676" stroke-width="2"/>
+            <text x="594" y="122" fill="#00e676" font-size="11" font-weight="800" font-family="monospace">CORE SERVER • JAVA 21</text>
+            <text x="594" y="146" fill="#ffffff" font-size="16.5" font-weight="800">Spring Boot 3.3.5</text>
+            <text x="594" y="170" fill="#9eb7ab" font-size="11.5">• Paho MQTT Ingest &amp; Isolation</text>
+            <text x="594" y="190" fill="#9eb7ab" font-size="11.5">• Deduplicated Alert Engine (4)</text>
+            <text x="594" y="210" fill="#9eb7ab" font-size="11.5">• Depletion &amp; UZS Analytics</text>
+            <text x="594" y="230" fill="#9eb7ab" font-size="11.5">• STOMP / SockJS WebSockets</text>
+            <text x="594" y="250" fill="#9eb7ab" font-size="11.5">• REST API + Swagger OpenAPI</text>
+            <rect x="594" y="262" width="178" height="18" rx="6" fill="rgba(0,230,118,0.14)"/>
+            <text x="603" y="275" fill="#00e676" font-size="10" font-weight="700" font-family="monospace">Port 8080 • 10/10 Tests</text>
+          </g>
+
+          <!-- TIER 4: POSTGRESQL -->
+          <g>
+            <rect x="576" y="330" width="238" height="84" rx="14" fill="url(#boxG)" stroke="#10b981" stroke-width="1.6"/>
+            <text x="592" y="354" fill="#10b981" font-size="11" font-weight="800" font-family="monospace">PERSISTENCE • PORT 5432</text>
+            <text x="592" y="376" fill="#ffffff" font-size="15" font-weight="800">PostgreSQL 16</text>
+            <text x="592" y="397" fill="#9eb7ab" font-size="9.5" font-family="monospace">devices • telemetry • alerts • commands</text>
+          </g>
+
+          <!-- TIER 5: REACT DASHBOARD -->
+          <g>
+            <rect x="916" y="28" width="228" height="176" rx="16" fill="url(#boxG)" stroke="#00e676" stroke-width="1.8"/>
+            <text x="932" y="54" fill="#00e676" font-size="11" font-weight="800" font-family="monospace">WEB COMMAND CENTER</text>
+            <text x="932" y="78" fill="#ffffff" font-size="16" font-weight="800">React 18 + Nginx</text>
+            <text x="932" y="102" fill="#9eb7ab" font-size="11.5">• Leaflet Tashkent Fleet Map</text>
+            <text x="932" y="122" fill="#9eb7ab" font-size="11.5">• Recharts Water &amp; TDS Graphs</text>
+            <text x="932" y="142" fill="#9eb7ab" font-size="11.5">• Closed-Loop Pending → ACK</text>
+            <text x="932" y="162" fill="#9eb7ab" font-size="11.5">• Fault Injection Demo Drawer</text>
+            <text x="932" y="186" fill="#00e676" font-size="10.5" font-weight="700" font-family="monospace">Vite 6 • Tailwind • STOMP</text>
+          </g>
+
+          <!-- TIER 6: TELEGRAM BOT -->
+          <g>
+            <rect x="916" y="232" width="228" height="168" rx="16" fill="url(#boxR)" stroke="#ff3b5c" stroke-width="1.8"/>
+            <text x="932" y="258" fill="#ff3b5c" font-size="11" font-weight="800" font-family="monospace">MOBILE OPS • UZBEK</text>
+            <text x="932" y="282" fill="#ffffff" font-size="16" font-weight="800">Telegram Alert Bot</text>
+            <text x="932" y="306" fill="#e2c2c9" font-size="11.5">• aiogram 3.15 + aiomqtt 2.3</text>
+            <text x="932" y="326" fill="#e2c2c9" font-size="11.5">• Real-Time Uzbek HTML Alerts</text>
+            <text x="932" y="346" fill="#e2c2c9" font-size="11.5">• /status /lock /unlock /refill</text>
+            <text x="932" y="366" fill="#e2c2c9" font-size="11.5">• UTC+5 Tashkent Timestamps</text>
+            <text x="932" y="388" fill="#ff8fa3" font-size="10.5" font-weight="700" font-family="monospace">Admin Chat ID Auth</text>
+          </g>
+        </svg>
+
+        <div class="legend-bar">
+          <span class="legend-item"><span class="legend-swatch"></span>Live Telemetry, Status &amp; WebSocket Updates</span>
+          <span class="legend-item"><span class="legend-swatch red"></span>Real-Time Alerts (MQTT) &amp; Remote Control Commands</span>
+          <span class="legend-item" style="font-family:var(--font-mono); color:#d8f5e6;">vending/{id}/{telemetry | status | command | ack | alert}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 5: ESP32 HARDWARE & HYBRID EDGE LAYER -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="ESP32 Hardware & Hybrid Edge Layer" data-note="This slide highlights our physical/virtual ESP32 hardware node (vending-04 at Amir Temur Square). It uses real GPIO pins for an HC-SR04 ultrasonic tank sensor, a DHT22 temperature sensor, an ADC1 TDS potentiometer, Green and Red status LEDs, and a 5-liter dispense button. Crucially, it runs alongside 3 Python simulators speaking the exact same JSON MQTT contract — proving true hardware/software decoupling.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>HARDWARE-IN-THE-LOOP<span class="pulse-dot red"></span>ESP32 DEVKIT V1</div>
+        <div class="slide-num"><strong>05</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:14px;">
+        <h2 class="slide-title">ESP32 Hardware <span class="txt-red">&amp;</span> <span class="txt-green">Hybrid Edge Fleet</span></h2>
+        <p class="subtitle">Real C++ Arduino firmware (<code>vending-04</code>) running on <strong>Wokwi / Physical ESP32</strong> alongside 3 Python digital twins.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-asymmetric">
+          <div class="visual-frame anim d2">
+            <img src="assets/slide5_esp32_hardware.jpg" alt="ESP32 DevKit v1 Wired to Ultrasonic, DHT22, TDS Potentiometer, LEDs and Pushbutton" />
+            <div class="img-overlay-badge">
+              <span class="pill"><span class="pulse-dot"></span>GPIO25 Green: Active / Dispense</span>
+              <span class="pill red"><span class="pulse-dot red"></span>GPIO26 Red: Locked / Alert</span>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card anim d3" style="padding:14px 16px;">
+              <div class="card-title"><span class="icon-box">⚙</span>ESP32 GPIO Wiring Matrix (<code>diagram.json</code>)</div>
+              <table class="pin-table">
+                <thead>
+                  <tr><th>Component</th><th>Pin(s)</th><th>Telemetry / Role</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>HC-SR04 Ultrasonic</strong></td><td><span class="pin-code">GPIO5 / 18</span></td><td>Water Level 0–100% (10–200 cm)</td></tr>
+                  <tr><td><strong>DHT22 Sensor</strong></td><td><span class="pin-code">GPIO15</span></td><td>Tank Temp °C + NaN Debounce</td></tr>
+                  <tr><td><strong>Slide Potentiometer</strong></td><td><span class="pin-code red">GPIO34</span></td><td>TDS Quality 0–150 ppm (ADC1)</td></tr>
+                  <tr><td><strong>Green &amp; Red LEDs</strong></td><td><span class="pin-code">25</span> <span class="pin-code red">26</span></td><td>Active vs. Locked / Alert Valve</td></tr>
+                  <tr><td><strong>Pushbutton</strong></td><td><span class="pin-code">GPIO27</span></td><td>Short = +5L • Hold 1.5s = Refill</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="card red anim d4">
+              <div class="card-title"><span class="icon-box red">⇄</span>True Hybrid Parity (Zero Server Changes)</div>
+              <div class="card-body">
+                Both <strong>Python simulators</strong> (<code>vending-01..03</code>) and <strong>C++ ESP32</strong> (<code>vending-04</code>) speak identical JSON schemas over <code>MQTT_CONTRACT.md</code>, including <code>SIMULATE_DROP</code> offline RAM buffering and instant command ACKs.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 6: COMPLETE TECH STACK & EVERY PROGRAMMING LANGUAGE -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Complete Technology Stack & Languages" data-note="Here is the complete inventory of every programming language, framework, protocol, database, and DevOps tool used across our monorepo — 8 languages spanning embedded C++ on the ESP32, Java 21 on the Spring Boot backend, Python 3.12 for simulators and Telegram bot, JavaScript/React on the frontend, SQL for PostgreSQL and SQLite, POSIX Shell for broker security scripts, plus Docker Compose orchestration.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow"><span class="pulse-dot"></span>FULL ENGINEERING INVENTORY — NOTHING LEFT OUT</div>
+        <div class="slide-num"><strong>06</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:12px;">
+        <h2 class="slide-title">Programming Languages <span class="txt-red">&amp;</span> <span class="txt-green">Technology Stack</span></h2>
+        <p class="subtitle">Every language, framework, protocol, library, database, and infrastructure tool powering the system.</p>
+      </div>
+
+      <div class="slide-body" style="justify-content:flex-start;">
+        <!-- All 8 Languages Ribbon -->
+        <div class="lang-ribbon anim d2">
+          <div class="lang-pill"><div class="lang-name">Java 21</div><div class="lang-role">Spring Backend</div></div>
+          <div class="lang-pill"><div class="lang-name">Python 3.12</div><div class="lang-role">Sims &amp; Bot</div></div>
+          <div class="lang-pill"><div class="lang-name">JS / JSX</div><div class="lang-role">React Dashboard</div></div>
+          <div class="lang-pill red-accent"><div class="lang-name">C++ (INO)</div><div class="lang-role">ESP32 Firmware</div></div>
+          <div class="lang-pill"><div class="lang-name">SQL</div><div class="lang-role">Postgres &amp; SQLite</div></div>
+          <div class="lang-pill"><div class="lang-name">HTML / CSS</div><div class="lang-role">Tailwind UI</div></div>
+          <div class="lang-pill red-accent"><div class="lang-name">Shell (sh)</div><div class="lang-role">Broker Auth Init</div></div>
+          <div class="lang-pill"><div class="lang-name">YAML/JSON</div><div class="lang-role">Compose &amp; Wokwi</div></div>
+        </div>
+
+        <!-- 4 Deep Stack Columns -->
+        <div class="tech-grid">
+          <div class="tech-col anim d3">
+            <h3><span class="icon-box">☕</span>Backend &amp; Data</h3>
+            <ul class="tech-list">
+              <li><strong>Spring Boot 3.3.5</strong><span>Java 21, Actuator, Validation</span></li>
+              <li><strong>Spring Data JPA / Hibernate</strong><span>ORM for 4 relational tables</span></li>
+              <li><strong>Spring WebSocket</strong><span>STOMP over SockJS real-time push</span></li>
+              <li><strong>Eclipse Paho MQTT v3</strong><span>Async ingestion &amp; command publish</span></li>
+              <li><strong>Springdoc OpenAPI 2.6</strong><span>Interactive Swagger UI docs</span></li>
+              <li><strong>PostgreSQL 16 + Maven</strong><span>Time-series DB, JUnit 5 &amp; Mockito</span></li>
+            </ul>
+          </div>
+
+          <div class="tech-col red-col anim d4">
+            <h3><span class="icon-box red">📡</span>IoT Edge &amp; Broker</h3>
+            <ul class="tech-list">
+              <li><strong>Eclipse Mosquitto 2.x</strong><span>MQTT v3.1.1, QoS 1, Retained LWT</span></li>
+              <li><strong>bcrypt + Dynamic ACL</strong><span>Per-device topic isolation</span></li>
+              <li><strong>EMQX Cloud Bridge</strong><span>broker.emqx.io ↔ local Mosquitto</span></li>
+              <li><strong>paho-mqtt 2.1 + SQLite3</strong><span>Python twins w/ WAL offline buffer</span></li>
+              <li><strong>Wokwi ESP32 Simulator</strong><span>HC-SR04, DHT22, TDS Pot, LEDs</span></li>
+              <li><strong>PubSubClient &amp; ArduinoJson v7</strong><span>DHT + Adafruit Unified Sensor</span></li>
+            </ul>
+          </div>
+
+          <div class="tech-col anim d5">
+            <h3><span class="icon-box">🖥</span>Frontend &amp; Bot</h3>
+            <ul class="tech-list">
+              <li><strong>React 18 + Vite 6</strong><span>Component SPA &amp; fast bundler</span></li>
+              <li><strong>Tailwind CSS 3 + Lucide</strong><span>Responsive dark/light telemetry UI</span></li>
+              <li><strong>Leaflet &amp; React-Leaflet</strong><span>Interactive OpenStreetMap fleet</span></li>
+              <li><strong>Recharts + @stomp/stompjs</strong><span>Live water/TDS charts &amp; streams</span></li>
+              <li><strong>Nginx Reverse Proxy</strong><span>Serves SPA, proxies /api &amp; /ws</span></li>
+              <li><strong>aiogram 3.15 + aiomqtt 2.3</strong><span>Async Uzbek Telegram bot + aiohttp</span></li>
+            </ul>
+          </div>
+
+          <div class="tech-col red-col anim d6">
+            <h3><span class="icon-box red">🐳</span>DevOps &amp; Quality</h3>
+            <ul class="tech-list">
+              <li><strong>Docker &amp; Multi-Stage Builds</strong><span>Lightweight JRE, Alpine &amp; Python</span></li>
+              <li><strong>Docker Compose</strong><span>8 containers w/ staged healthchecks</span></li>
+              <li><strong>Isolated Bridge Network</strong><span>iot-network internal service DNS</span></li>
+              <li><strong>Persistent Volumes</strong><span>postgres_data, mosquitto_data/log</span></li>
+              <li><strong>Git + Secret Hygiene</strong><span>GitHub CI-clean repo, .env ignored</span></li>
+              <li><strong>10/10 Automated Unit Tests</strong><span>Analytics, Alerts &amp; ACK security</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 7: SECURITY, RELIABILITY & RESILIENCE ENGINEERING -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Security, Reliability & Edge Resilience" data-note="Production IoT systems fail in the real world — Wi-Fi drops, sensors glitch, and rogue clients probe ports. We engineered 4 core safeguards: zero-trust MQTT authentication with per-device ACLs and backend anti-spoofing, SQLite WAL Store-and-Forward buffering that only deletes rows after QoS 1 PUBACK, 15-second MQTT Last Will offline detection, and a deduplicated 4-rule alert engine with hysteresis.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>ZERO-TRUST SECURITY<span class="pulse-dot red"></span>FAULT TOLERANCE</div>
+        <div class="slide-num"><strong>07</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:14px;">
+        <h2 class="slide-title">Reliability, <span class="txt-green">Security</span> <span class="txt-red">&amp;</span> Resilience</h2>
+        <p class="subtitle">Built to survive Wi-Fi outages, sensor faults, duplicate packets, and unauthorized broker intrusion.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-asymmetric-rev">
+          <div class="visual-frame contain anim d2">
+            <img src="assets/slide7_security_resilience.jpg" alt="Emerald Shield Deflecting Red Attacks and Buffering Data Cubes" />
+            <div class="img-overlay-badge">
+              <span class="pill red"><span class="pulse-dot red"></span>Blocked: Anonymous / Spoofing</span>
+              <span class="pill"><span class="pulse-dot"></span>SQLite WAL + QoS 1 PUBACK</span>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card anim d3">
+              <div class="card-title"><span class="icon-box">🛡</span>Zero-Trust MQTT Auth &amp; Topic Isolation</div>
+              <div class="card-body"><code>allow_anonymous false</code>, dynamic bcrypt password hashing, least-privilege per-device ACLs (bot has zero write rights), and backend enforcement rejecting spoofed <code>device_id</code> payloads.</div>
+            </div>
+            <div class="card anim d4">
+              <div class="card-title"><span class="icon-box">💾</span>Edge Store-and-Forward (Zero Data Loss)</div>
+              <div class="card-body">During network drops, Python nodes buffer up to <strong>200 records in SQLite (WAL)</strong> and ESP32 buffers in RAM. Rows delete <em>only after QoS 1 PUBACK</em> and replay chronologically with <code>buffered: true</code>.</div>
+            </div>
+            <div class="card red anim d5">
+              <div class="card-title"><span class="icon-box red">⚡</span>Instant Offline Detection (MQTT LWT)</div>
+              <div class="card-body">Every node registers a retained Last Will (<code>OFFLINE</code>) with <strong>15s keepalive</strong>. If power or internet fails abruptly, Mosquitto alerts the backend and Telegram automatically.</div>
+            </div>
+            <div class="card red anim d6">
+              <div class="card-title"><span class="icon-box red">🔔</span>4-Rule Deduplicated Alert Engine</div>
+              <div class="card-body"><code>LOW_WATER (&lt;15%)</code>, <code>HIGH_TDS (&gt;80 ppm)</code>, <code>SENSOR_FAULT (&lt;-10°C/&gt;60°C)</code>, and <code>DEVICE_OFFLINE</code> — with hysteresis reset thresholds and automatic resolution broadcasts (zero alert spam!).</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 8: REAL-TIME OPERATIONS, TASHKENT MAP & CLOSED-LOOP CONTROL -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Tashkent Map, Dashboard & Closed-Loop ACK" data-note="Operators interact with the fleet through two real-time interfaces: our React 18 Command Center with a live Leaflet OpenStreetMap of Tashkent (Chilonzor, Yunusobod, Mirzo Ulug'bek/TTPU, and Amir Temur Square) and our Uzbek-language Telegram bot with Tashkent UTC+5 timestamps. Every remote command follows a strict closed-loop lifecycle: PENDING is logged in PostgreSQL, published via MQTT QoS 1, executed on the device, and verified asynchronously via /topic/acks.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>TASHKENT GEOLOCATION<span class="pulse-dot red"></span>CLOSED-LOOP CONTROL</div>
+        <div class="slide-num"><strong>08</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:12px;">
+        <h2 class="slide-title">Fleet Map, <span class="txt-green">Analytics</span> <span class="txt-red">&amp;</span> Closed-Loop Control</h2>
+        <p class="subtitle">Real-time command verification across <strong>4 Tashkent kiosks</strong> with predictive depletion &amp; revenue tracking.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-asymmetric" style="height:auto; flex:1; min-height:0;">
+          <div class="visual-frame anim d2">
+            <img src="assets/slide8_smart_city_fleet.jpg" alt="Tashkent Smart City Fleet Map with 3 Green Pins and 1 Red Alert Pin" />
+            <div class="img-overlay-badge">
+              <span class="pill"><span class="pulse-dot"></span>Chilonzor • Yunusobod • TTPU</span>
+              <span class="pill red"><span class="pulse-dot red"></span>Amir Temur Sq (ESP32)</span>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card anim d3">
+              <div class="card-title"><span class="icon-box">📍</span>4 Live Tashkent Fleet Coordinates</div>
+              <div class="card-body">
+                <strong>vending-01</strong> Chilonzor (<code>41.2858, 69.2036</code>) •
+                <strong>vending-02</strong> Yunusobod (<code>41.3672, 69.2869</code>) •
+                <strong>vending-03</strong> Mirzo Ulug‘bek / TTPU (<code>41.3455, 69.2070</code>) •
+                <strong>vending-04</strong> Amir Temur Sq ESP32 (<code>41.3111, 69.2797</code>).
+              </div>
+            </div>
+            <div class="card anim d4">
+              <div class="card-title"><span class="icon-box">📊</span>Predictive Analytics &amp; 500 UZS/L Revenue</div>
+              <div class="card-body">Calculates rolling consumption rate (<strong>L/h</strong>), ignores refill jumps, estimates <strong>hours until empty</strong>, and computes live fleet revenue in <strong>UZS</strong>.</div>
+            </div>
+            <div class="card red anim d5">
+              <div class="card-title"><span class="icon-box red">✈</span>Uzbek Telegram Bot &amp; Fault Drawer</div>
+              <div class="card-body"><code>@watermachinevending_bot</code> delivers Uzbek alerts with <strong>Tashkent UTC+5</strong> timestamps + <code>/status /lock /unlock /refill /reboot</code>. Built-in <strong>Fault Injection Drawer</strong> triggers live demos on demand.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Closed-Loop ACK Pipeline Strip -->
+        <div class="loop-steps anim d6">
+          <div class="loop-step">
+            <div class="loop-num">STEP 01</div>
+            <strong>Operator Clicks LOCK</strong>
+            <span>Dashboard or Telegram /lock</span>
+          </div>
+          <div class="loop-step">
+            <div class="loop-num">STEP 02</div>
+            <strong>REST POST → PENDING</strong>
+            <span>UUID saved to command_logs</span>
+          </div>
+          <div class="loop-step alert">
+            <div class="loop-num">STEP 03</div>
+            <strong>MQTT QoS 1 Dispatch</strong>
+            <span>vending/{id}/command</span>
+          </div>
+          <div class="loop-step alert">
+            <div class="loop-num">STEP 04</div>
+            <strong>ESP32 / Sim Executes</strong>
+            <span>Red LED ON • Valve Locked</span>
+          </div>
+          <div class="loop-step">
+            <div class="loop-num">STEP 05 ✓</div>
+            <strong>ACK → EXECUTED</strong>
+            <span>WebSocket /topic/acks green</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 9: REAL-WORLD USAGE SCENARIOS & LIVE DEMO WALKTHROUGH -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Real-World Usage & Live Demo Walkthrough" data-note="To prove everything works end-to-end, here are the 4 real-world operational scenarios we can demonstrate live right now: normal water dispensing updating Tashkent UZS revenue, an acute TDS contamination crisis triggering ESP32 Red LED + Telegram alert + remote LOCK, a 20-second network cut buffered in SQLite and replayed with zero data loss, and predictive low-water technician dispatch.">
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>REAL-WORLD SCENARIOS<span class="pulse-dot red"></span>ANIMATED WORKFLOWS</div>
+        <div class="slide-num"><strong>09</strong> / 10</div>
+      </div>
+
+      <div class="anim d1" style="margin-bottom:14px;">
+        <h2 class="slide-title">How It Works in <span class="txt-green">Daily Life</span> <span class="txt-red">&amp;</span> Live Demo</h2>
+        <p class="subtitle">Four operational scenarios verified live across Wokwi ESP32, React Dashboard, PostgreSQL, and Telegram.</p>
+      </div>
+
+      <div class="slide-body">
+        <div class="scenario-grid">
+          <!-- Scenario 1: Daily Purchase -->
+          <div class="scenario-card anim d2">
+            <div>
+              <span class="chip">SCENARIO 01 • NORMAL OPS</span>
+              <h3 style="font-size:15.5px; margin:10px 0 6px;">Citizen Buys 5L Water</h3>
+              <p class="card-body">Customer presses ESP32 blue button. Green LED blinks, ultrasonic level drops, and dashboard logs <strong>+5.0 L</strong> &amp; <strong>+2,500 UZS</strong> within 1 second.</p>
+            </div>
+            <div class="scenario-viz">
+              <div style="display:flex; align-items:center; gap:18px;">
+                <div class="tank-shell"><div class="tank-water"></div></div>
+                <div style="text-align:left;">
+                  <div style="font-family:var(--font-mono); font-size:11px; color:var(--green);">STATUS: ONLINE</div>
+                  <div style="font-family:var(--font-mono); font-size:20px; font-weight:800; color:#fff; margin:4px 0;">+2,500</div>
+                  <div style="font-size:11px; color:var(--text-muted);">UZS / 5L Dispensed</div>
+                  <div style="margin-top:8px; display:flex; align-items:center; gap:7px;">
+                    <span class="pulse-dot"></span><span style="font-size:10.5px; color:#a7f3d0;">Valve Open</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="tag-row"><span class="chip">GPIO27 Button</span><span class="chip">500 UZS/L</span></div>
+          </div>
+
+          <!-- Scenario 2: Contamination Crisis -->
+          <div class="scenario-card red anim d3">
+            <div>
+              <span class="chip red">SCENARIO 02 • EMERGENCY</span>
+              <h3 style="font-size:15.5px; margin:10px 0 6px;">High TDS Quality Spike</h3>
+              <p class="card-body">Filter degrades → TDS jumps <strong>&gt; 80 ppm</strong>. ESP32 lights <strong>Red LED</strong>, Uzbek Telegram alert fires, and admin remotely sends <strong>LOCK</strong> to halt sales.</p>
+            </div>
+            <div class="scenario-viz" style="flex-direction:column; gap:10px;">
+              <svg width="210" height="72" viewBox="0 0 210 72">
+                <line x1="0" y1="28" x2="210" y2="28" stroke="#ff3b5c" stroke-width="1.2" stroke-dasharray="4 4"/>
+                <text x="132" y="22" fill="#ff8fa3" font-size="9" font-family="monospace">LIMIT 80 ppm</text>
+                <polyline fill="none" stroke="#ff3b5c" stroke-width="2.6" stroke-dasharray="140"
+                  points="4,56 32,54 60,52 84,55 104,12 126,9 148,14 170,50 206,52"
+                  style="animation: waveShift 3.2s linear infinite;"/>
+              </svg>
+              <div class="led-pair">
+                <div class="led-bulb red"></div>
+                <span style="font-family:var(--font-mono); font-size:11px; color:#ffd7df;">HIGH_TDS → LOCKED</span>
+              </div>
+            </div>
+            <div class="tag-row"><span class="chip red">HIGH_TDS Alert</span><span class="chip red">Remote LOCK</span></div>
+          </div>
+
+          <!-- Scenario 3: Network Outage -->
+          <div class="scenario-card anim d4">
+            <div>
+              <span class="chip">SCENARIO 03 • RESILIENCE</span>
+              <h3 style="font-size:15.5px; margin:10px 0 6px;">20s Outage &amp; Recovery</h3>
+              <p class="card-body">Internet cuts → LWT triggers <strong>OFFLINE</strong>. Readings queue safely in <strong>SQLite WAL</strong>, then replay chronologically on reconnect with <strong>0% data loss</strong>.</p>
+            </div>
+            <div class="scenario-viz" style="flex-direction:column; gap:10px;">
+              <svg width="210" height="86" viewBox="0 0 210 86">
+                <path id="bufPath" d="M 52 43 L 160 43" stroke="#00e676" stroke-width="2" stroke-dasharray="4 4"/>
+                <circle r="4.5" fill="#00e676">
+                  <animateMotion dur="1.8s" repeatCount="indefinite"><mpath href="#bufPath"/></animateMotion>
+                </circle>
+                <rect x="8" y="24" width="44" height="38" rx="8" fill="#091f16" stroke="#ff3b5c" stroke-width="1.6"/>
+                <text x="16" y="47" fill="#ff8fa3" font-size="9" font-family="monospace">DROP</text>
+                <rect x="82" y="18" width="52" height="50" rx="8" fill="#092419" stroke="#00e676" stroke-width="1.8"/>
+                <text x="90" y="41" fill="#00e676" font-size="9" font-weight="700" font-family="monospace">SQLite</text>
+                <text x="91" y="55" fill="#9eb7ab" font-size="8.5" font-family="monospace">QUEUE</text>
+                <rect x="160" y="24" width="44" height="38" rx="8" fill="#092419" stroke="#00e676" stroke-width="1.6"/>
+                <text x="166" y="47" fill="#00e676" font-size="9" font-family="monospace">SYNC</text>
+              </svg>
+              <span style="font-family:var(--font-mono); font-size:10.5px; color:#a7f3d0;">buffered: true → Chart Backfill</span>
+            </div>
+            <div class="tag-row"><span class="chip">SQLite Buffer</span><span class="chip">QoS 1 PUBACK</span></div>
+          </div>
+
+          <!-- Scenario 4: Predictive Refill -->
+          <div class="scenario-card red anim d5">
+            <div>
+              <span class="chip red">SCENARIO 04 • LOGISTICS</span>
+              <h3 style="font-size:15.5px; margin:10px 0 6px;">Predictive Refill Route</h3>
+              <p class="card-body">Tank drops <strong>&lt; 15%</strong> → Red map pin pulses + Telegram pinpoints exact Tashkent district. Refill truck tops up &amp; triggers <strong>REFILL → 100%</strong>.</p>
+            </div>
+            <div class="scenario-viz" style="flex-direction:column; gap:10px;">
+              <div style="display:flex; align-items:center; gap:16px;">
+                <div style="position:relative; width:46px; height:46px; display:flex; align-items:center; justify-content:center;">
+                  <span style="position:absolute; inset:0; border-radius:50%; border:2px solid var(--red); animation:pulseGlow 1.5s infinite;"></span>
+                  <span style="width:18px; height:18px; border-radius:50%; background:var(--red); box-shadow:0 0 14px var(--red);"></span>
+                </div>
+                <div style="font-size:16px; color:var(--text-muted);">→</div>
+                <div style="position:relative; width:46px; height:46px; display:flex; align-items:center; justify-content:center;">
+                  <span style="position:absolute; inset:0; border-radius:50%; border:2px solid var(--green); animation:pulseGlow 1.8s infinite;"></span>
+                  <span style="width:18px; height:18px; border-radius:50%; background:var(--green); box-shadow:0 0 14px var(--green);"></span>
+                </div>
+              </div>
+              <span style="font-family:var(--font-mono); font-size:10.5px; color:#ffd7df;">12% Alert → /refill → 100% OK</span>
+            </div>
+            <div class="tag-row"><span class="chip red">LOW_WATER</span><span class="chip">GPS Routing</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SLIDE 10: SUMMARY, IMPACT & FUTURE ROADMAP -->
+    <!-- =================================================================== -->
+    <section class="slide" data-title="Impact, Verification & Future Roadmap" data-note="In conclusion, we have built, audited, and verified a complete hybrid IoT telemetry system with 8 Docker microservices, 10 passing automated tests, real ESP32 firmware, and live Tashkent monitoring. Next steps for commercial rollout include physical ESP32 deployment with Payme/Click payment integration, TLS/mTLS MQTT encryption on port 8883, cloud VPS hosting, and machine-learning predictive maintenance. Thank you — I am ready for your questions and a live demonstration!">
+      <div class="hero-bg-image">
+        <img src="assets/slide10_future_roadmap.jpg" alt="Tashkent Future Smart City Horizon with Glowing Green Data Arcs and Red Radar Rings" />
+        <div class="hero-bg-scrim" style="background: linear-gradient(180deg, rgba(4,9,7,0.92) 0%, rgba(4,9,7,0.68) 48%, rgba(4,9,7,0.94) 100%);"></div>
+      </div>
+
+      <div class="slide-header anim d1">
+        <div class="eyebrow dual"><span class="pulse-dot"></span>VERIFIED &amp; DEPLOYABLE<span class="pulse-dot red"></span>FUTURE ROADMAP</div>
+        <div class="slide-num"><strong>10</strong> / 10</div>
+      </div>
+
+      <div class="slide-body" style="justify-content:space-between; padding: 6px 0;">
+        <div style="text-align:center; max-width:1040px; margin:0 auto;">
+          <h2 class="slide-title anim d2" style="font-size:clamp(28px, 3.1vw, 44px);">
+            <span class="grad-title">Ready for Production</span> <span class="txt-red">&amp;</span> <span style="color:#fff;">Smart City Scale</span>
+          </h2>
+          <p class="subtitle anim d3" style="margin: 8px auto 0;">
+            Fully audited, tested (<strong>10/10 JUnit tests</strong>), containerized, and live with both Python digital twins and real ESP32 C++ firmware.
+          </p>
+        </div>
+
+        <div class="roadmap-grid anim d4">
+          <div class="phase-card">
+            <div class="phase-badge">Phase 1 • Hardware</div>
+            <h4>Physical ESP32 Rollout</h4>
+            <p>Flash existing <code>sketch.ino</code> to ESP32 DevKit + industrial YF-S201 flowmeter, waterproof JSN-SR04T, &amp; relay solenoid valve.</p>
+          </div>
+          <div class="phase-card red-phase">
+            <div class="phase-badge">Phase 2 • FinTech</div>
+            <h4>Payme / Click / Uzum</h4>
+            <p>Integrate Uzbekistan QR cashless payments and dynamic pricing tied directly to verified dispensed liters.</p>
+          </div>
+          <div class="phase-card">
+            <div class="phase-badge">Phase 3 • Cloud Security</div>
+            <h4>TLS / mTLS &amp; VPS</h4>
+            <p>Upgrade MQTT to encrypted port <code>8883</code> with client X.509 certificates, HTTPS reverse proxy, and OTA firmware updates.</p>
+          </div>
+          <div class="phase-card red-phase">
+            <div class="phase-badge">Phase 4 • AI Analytics</div>
+            <h4>ML Filter Forecasting</h4>
+            <p>Predict RO membrane wear and seasonal district demand peaks across Tashkent from PostgreSQL time-series data.</p>
+          </div>
+        </div>
+
+        <div class="anim d5" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; background:rgba(6,16,12,0.88); border:1px solid var(--green-border); border-radius:16px; padding:16px 24px; backdrop-filter:blur(14px);">
+          <div>
+            <div style="font-size:20px; font-weight:800; color:#fff;">Thank You! <span class="txt-green">Questions &amp; Live Demo Ready</span></div>
+            <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">GitHub: <code>github.com/Bekzodse/Iot-water-machine</code></div>
+          </div>
+          <div class="tag-row" style="margin:0;">
+            <span class="chip">Dashboard: localhost:3001</span>
+            <span class="chip">Swagger: localhost:8080/swagger-ui.html</span>
+            <span class="chip red">Live ESP32: Wokwi vending-04</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Presenter Notes Drawer -->
+  <aside class="notes-drawer" id="notesDrawer">
+    <div class="notes-header">Presenter Defense Notes — Press N to hide</div>
+    <div class="notes-text" id="notesText"></div>
+  </aside>
+
+  <!-- 10-Slide Visual Overview Modal -->
+  <div class="overview-modal" id="overviewModal">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <div class="eyebrow"><span class="pulse-dot"></span>SLIDE DECK OVERVIEW (10 SLIDES)</div>
+        <h2 style="margin-top:8px; font-size:24px;">Click any slide to jump directly</h2>
+      </div>
+      <button class="hud-btn" id="closeOverviewBtn">✕ Close (G / Esc)</button>
+    </div>
+    <div class="overview-grid" id="overviewGrid"></div>
+  </div>
+
+  <!-- Bottom Sleek Control HUD -->
+  <nav class="hud" aria-label="Slide navigation">
+    <div class="hud-brand">
+      <span class="pulse-dot"></span>
+      <span>Smart Water IoT</span>
+      <span style="color:var(--text-dim);">|</span>
+      <span id="hudCounter" style="font-family:var(--font-mono); color:var(--green);">01 / 10</span>
+    </div>
+
+    <div class="hud-dots" id="hudDots"></div>
+
+    <div class="hud-controls">
+      <button class="hud-btn" id="prevBtn" title="Previous Slide (←)">← Prev</button>
+      <button class="hud-btn" id="nextBtn" title="Next Slide (→ / Space)">Next →</button>
+      <button class="hud-btn" id="notesBtn" title="Speaker Notes (N)">Notes</button>
+      <button class="hud-btn" id="gridBtn" title="Slide Grid (G)">Grid</button>
+      <button class="hud-btn" id="autoBtn" title="Auto-Play (A)">Auto</button>
+      <button class="hud-btn" id="fsBtn" title="Fullscreen (F)">⛶</button>
+    </div>
+  </nav>
+
+  <script>
+    (function () {
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const total = slides.length;
+      const hudCounter = document.getElementById('hudCounter');
+      const hudDots = document.getElementById('hudDots');
+      const notesDrawer = document.getElementById('notesDrawer');
+      const notesText = document.getElementById('notesText');
+      const notesBtn = document.getElementById('notesBtn');
+      const overviewModal = document.getElementById('overviewModal');
+      const overviewGrid = document.getElementById('overviewGrid');
+      const autoBtn = document.getElementById('autoBtn');
+
+      let current = 0;
+      let autoTimer = null;
+
+      // Support URL hash (#slide=4 or #4) for direct jumping and screenshot verification
+      function parseHashSlide() {
+        const raw = window.location.hash.replace(/^#/, '');
+        const match = raw.match(/(?:slide=)?(\d+)/);
+        if (match) {
+          const n = parseInt(match[1], 10) - 1;
+          if (n >= 0 && n < total) return n;
+        }
+        return 0;
+      }
+
+      // Build progress dots and overview grid
+      slides.forEach((s, idx) => {
+        const dot = document.createElement('button');
+        dot.className = 'hud-dot';
+        dot.title = `${idx + 1}. ${s.dataset.title || ''}`;
+        dot.addEventListener('click', () => goTo(idx));
+        hudDots.appendChild(dot);
+
+        const tile = document.createElement('div');
+        tile.className = 'overview-tile';
+        tile.innerHTML = `
+          <div class="num">SLIDE ${String(idx + 1).padStart(2, '0')}</div>
+          <div class="title">${s.dataset.title || ''}</div>
+          <div class="desc">${(s.dataset.note || '').slice(0, 110)}...</div>
+        `;
+        tile.addEventListener('click', () => {
+          goTo(idx);
+          overviewModal.classList.remove('open');
+        });
+        overviewGrid.appendChild(tile);
+      });
+
+      const dots = Array.from(hudDots.children);
+      const tiles = Array.from(overviewGrid.children);
+
+      function goTo(index) {
+        const clamped = Math.max(0, Math.min(total - 1, index));
+        current = clamped;
+        slides.forEach((s, i) => {
+          s.classList.remove('active', 'prev');
+          if (i === current) s.classList.add('active');
+          else if (i < current) s.classList.add('prev');
+        });
+        dots.forEach((d, i) => d.classList.toggle('active', i === current));
+        tiles.forEach((t, i) => t.classList.toggle('current', i === current));
+        hudCounter.textContent = `${String(current + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+        notesText.textContent = slides[current].dataset.note || '';
+        history.replaceState(null, '', `#${current + 1}`);
+      }
+
+      function next() { goTo(current < total - 1 ? current + 1 : 0); }
+      function prev() { goTo(current > 0 ? current - 1 : total - 1); }
+
+      function toggleAuto() {
+        if (autoTimer) {
+          clearInterval(autoTimer);
+          autoTimer = null;
+          autoBtn.classList.remove('active-toggle');
+          autoBtn.textContent = 'Auto';
+        } else {
+          autoTimer = setInterval(next, 9000);
+          autoBtn.classList.add('active-toggle');
+          autoBtn.textContent = 'Stop';
+        }
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      }
+
+      document.getElementById('prevBtn').addEventListener('click', prev);
+      document.getElementById('nextBtn').addEventListener('click', next);
+      document.getElementById('notesBtn').addEventListener('click', () => {
+        notesDrawer.classList.toggle('open');
+        notesBtn.classList.toggle('active-toggle');
+      });
+      document.getElementById('gridBtn').addEventListener('click', () => {
+        overviewModal.classList.toggle('open');
+      });
+      document.getElementById('closeOverviewBtn').addEventListener('click', () => {
+        overviewModal.classList.remove('open');
+      });
+      autoBtn.addEventListener('click', toggleAuto);
+      document.getElementById('fsBtn').addEventListener('click', toggleFullscreen);
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+          e.preventDefault();
+          next();
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          prev();
+        } else if (e.key === 'n' || e.key === 'N') {
+          notesDrawer.classList.toggle('open');
+          notesBtn.classList.toggle('active-toggle');
+        } else if (e.key === 'g' || e.key === 'G') {
+          overviewModal.classList.toggle('open');
+        } else if (e.key === 'f' || e.key === 'F') {
+          toggleFullscreen();
+        } else if (e.key === 'a' || e.key === 'A') {
+          toggleAuto();
+        } else if (e.key === 'Escape') {
+          overviewModal.classList.remove('open');
+          notesDrawer.classList.remove('open');
+          notesBtn.classList.remove('active-toggle');
+        } else if (e.key >= '1' && e.key <= '9') {
+          goTo(parseInt(e.key, 10) - 1);
+        } else if (e.key === '0') {
+          goTo(9);
+        }
+      });
+
+      window.addEventListener('hashchange', () => goTo(parseHashSlide()));
+
+      // Touch swipe support
+      let touchStartX = 0;
+      document.addEventListener('touchstart', (e) => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+      document.addEventListener('touchend', (e) => {
+        const dx = e.changedTouches[0].screenX - touchStartX;
+        if (dx < -50) next();
+        else if (dx > 50) prev();
+      }, { passive: true });
+
+      goTo(parseHashSlide());
+    })();
+  </script>
+</body>
+</html>

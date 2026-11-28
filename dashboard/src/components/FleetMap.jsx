@@ -9,10 +9,10 @@ const DEFAULT_ZOOM = 12;
 
 function resolveMarkerSeverity(device) {
   const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
-  const waterLevel = typeof device.waterLevel === 'number' ? device.waterLevel : 0;
+  const waterLevel = typeof device.waterLevel === 'number' ? device.waterLevel : null;
   const hasFault = Boolean(device.sensorError) || (typeof device.tds === 'number' && device.tds > 80);
 
-  if (!isOnline || waterLevel < 15 || hasFault) {
+  if (!isOnline || hasFault || (waterLevel !== null && waterLevel < 15)) {
     return {
       key: 'red',
       fill: '#f43f5e',
@@ -20,7 +20,7 @@ function resolveMarkerSeverity(device) {
       label: !isOnline ? 'Offline' : hasFault ? 'Active Fault' : 'Critical Water',
     };
   }
-  if (waterLevel < 35) {
+  if (waterLevel !== null && waterLevel < 35) {
     return {
       key: 'amber',
       fill: '#f59e0b',
@@ -32,7 +32,7 @@ function resolveMarkerSeverity(device) {
     key: 'green',
     fill: '#10b981',
     ring: 'rgba(16, 185, 129, 0.35)',
-    label: 'Healthy',
+    label: waterLevel === null ? 'Initializing' : 'Healthy',
   };
 }
 
@@ -71,7 +71,7 @@ export default function FleetMap({ devices, selectedDeviceId, onSelect }) {
   const mappableDevices = useMemo(
     () =>
       devices.filter(
-        (d) => typeof d.latitude === 'number' && typeof d.longitude === 'number'
+        (d) => Number.isFinite(d.latitude) && Number.isFinite(d.longitude)
       ),
     [devices]
   );
@@ -111,7 +111,7 @@ export default function FleetMap({ devices, selectedDeviceId, onSelect }) {
         <MapContainer
           center={TASHKENT_CENTER}
           zoom={DEFAULT_ZOOM}
-          scrollWheelZoom={true}
+          scrollWheelZoom={false}
           className="h-full w-full"
         >
           <TileLayer

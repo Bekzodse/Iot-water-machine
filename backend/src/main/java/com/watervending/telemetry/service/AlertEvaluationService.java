@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -109,9 +111,9 @@ public class AlertEvaluationService {
         } else if (waterLevel > alertProperties.getLowWaterResetThreshold()) {
             if (isActive) {
                 log.info("Resetting LOW_WATER alert state for {} (water_level={}%)", deviceId, waterLevel);
+                lowWaterActive.put(deviceId, false);
+                resolveOpenAlerts(deviceId, TYPE_LOW_WATER);
             }
-            lowWaterActive.put(deviceId, false);
-            resolveOpenAlerts(deviceId, TYPE_LOW_WATER);
         }
 
         return Optional.empty();
@@ -142,9 +144,9 @@ public class AlertEvaluationService {
         } else if (tds <= alertProperties.getHighTdsResetThreshold()) {
             if (isActive) {
                 log.info("Resetting HIGH_TDS alert state for {} (tds={} ppm)", deviceId, tds);
+                highTdsActive.put(deviceId, false);
+                resolveOpenAlerts(deviceId, TYPE_HIGH_TDS);
             }
-            highTdsActive.put(deviceId, false);
-            resolveOpenAlerts(deviceId, TYPE_HIGH_TDS);
         }
 
         return Optional.empty();
@@ -182,10 +184,8 @@ public class AlertEvaluationService {
                         : String.format("Sensor fault flag reported by %s (sensor_error=true)", deviceId);
                 return Optional.of(recordAndBroadcastAlert(deviceId, TYPE_SENSOR_FAULT, message, reportedValue, timestamp));
             }
-        } else {
-            if (isActive) {
-                log.info("Resetting SENSOR_FAULT alert state for {} (temp={}C, sensor_error=false)", deviceId, temperature);
-            }
+        } else if (isActive) {
+            log.info("Resetting SENSOR_FAULT alert state for {} (temp={}C, sensor_error=false)", deviceId, temperature);
             sensorFaultActive.put(deviceId, false);
             resolveOpenAlerts(deviceId, TYPE_SENSOR_FAULT);
         }
@@ -204,7 +204,7 @@ public class AlertEvaluationService {
         AlertLog saved = alertLogRepository.save(alertLog);
 
         log.warn("Triggered alert [{}] for {}: {} (value={})", type, deviceId, message, value);
-        messagingTemplate.convertAndSend("/topic/alerts", AlertLogDto.from(saved));
+        broadcastAlertAfterCommit(AlertLogDto.from(saved));
 
         return new AlertPayload(deviceId, type, message, value, timestamp);
     }
@@ -216,7 +216,23 @@ public class AlertEvaluationService {
                 alert.setResolved(true);
             }
             alertLogRepository.saveAll(openAlerts);
+            for (AlertLog alert : openAlerts) {
+                broadcastAlertAfterCommit(AlertLogDto.from(alert));
+            }
             log.info("Resolved {} open {} alert(s) for {}", openAlerts.size(), type, deviceId);
+        }
+    }
+
+    private void broadcastAlertAfterCommit(AlertLogDto dto) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    messagingTemplate.convertAndSend("/topic/alerts", dto);
+                }
+            });
+        } else {
+            messagingTemplate.convertAndSend("/topic/alerts", dto);
         }
     }
 }

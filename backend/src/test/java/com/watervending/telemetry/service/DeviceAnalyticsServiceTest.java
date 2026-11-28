@@ -124,4 +124,37 @@ class DeviceAnalyticsServiceTest {
         assertThat(refillOnly.estimatedHoursRemaining()).isNull();
         assertThat(refillOnly.consumptionRatePctPerHour()).isNull();
     }
+
+    @Test
+    void derivesLitersRateFromWaterDropForEsp32AndReturnsZeroHoursWhenEmpty() {
+        Device esp32 = new Device("vending-04", "Amir Temur Square (ESP32)");
+        esp32.setStatus("ONLINE");
+        esp32.setLocked(false);
+        esp32.setWaterLevel(50.0);
+        esp32.setLitersSold(0.0);
+
+        Instant t0 = Instant.parse("2026-11-28T10:00:00Z");
+        when(telemetryRepo.countByDeviceIdAndBufferedTrue("vending-04")).thenReturn(0L);
+        when(telemetryRepo.findByDeviceIdOrderByTimestampDesc(eq("vending-04"), any(Pageable.class)))
+                .thenReturn(List.of(
+                        new TelemetryRecord("vending-04", 50.0, 44.0, 14.2, 0.0, t0.plusSeconds(1800)),
+                        new TelemetryRecord("vending-04", 60.0, 44.0, 14.2, 0.0, t0)
+                ));
+
+        DeviceAnalyticsDto espResult = analyticsService.computeForDevice(esp32);
+        // 10% drop in 0.5h = 20%/h = 100 L/h on 500L tank -> 50% / 20%/h = 2.5 hours remaining
+        assertThat(espResult.consumptionRatePctPerHour()).isCloseTo(20.0, within(0.01));
+        assertThat(espResult.consumptionRateLitersPerHour()).isCloseTo(100.0, within(0.01));
+        assertThat(espResult.estimatedHoursRemaining()).isCloseTo(2.5, within(0.01));
+
+        // Empty tank returns 0.0 hours remaining instead of null
+        esp32.setWaterLevel(0.0);
+        when(telemetryRepo.findByDeviceIdOrderByTimestampDesc(eq("vending-04"), any(Pageable.class)))
+                .thenReturn(List.of(
+                        new TelemetryRecord("vending-04", 0.0, 44.0, 14.2, 0.0, t0.plusSeconds(10)),
+                        new TelemetryRecord("vending-04", 0.0, 44.0, 14.2, 0.0, t0)
+                ));
+        DeviceAnalyticsDto emptyTank = analyticsService.computeForDevice(esp32);
+        assertThat(emptyTank.estimatedHoursRemaining()).isEqualTo(0.0);
+    }
 }

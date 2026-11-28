@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -91,6 +92,7 @@ public class MqttGatewayService implements MqttCallbackExtended {
                     options.setCleanSession(true);
                     options.setKeepAliveInterval(mqttProperties.getKeepAliveSec());
                     options.setConnectionTimeout(mqttProperties.getConnectionTimeoutSec());
+                    options.setMaxInflight(100);
                     if (mqttProperties.getUsername() != null && !mqttProperties.getUsername().isBlank()) {
                         options.setUserName(mqttProperties.getUsername().trim());
                         if (mqttProperties.getPassword() != null) {
@@ -111,12 +113,16 @@ public class MqttGatewayService implements MqttCallbackExtended {
             } catch (MqttException ex) {
                 log.warn("MQTT broker unavailable ({}); retrying in {} ms",
                         ex.getMessage(), mqttProperties.getReconnectDelayMs());
-                try {
-                    Thread.sleep(mqttProperties.getReconnectDelayMs());
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
+            } catch (Throwable ex) {
+                log.error("Unexpected error during MQTT connect loop ({}); retrying in {} ms",
+                        ex.getMessage(), mqttProperties.getReconnectDelayMs(), ex);
+            }
+
+            try {
+                Thread.sleep(mqttProperties.getReconnectDelayMs());
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
             }
         }
     }
@@ -128,17 +134,25 @@ public class MqttGatewayService implements MqttCallbackExtended {
     }
 
     private void subscribeToTopics() {
-        try {
-            if (mqttClient != null && mqttClient.isConnected()) {
+        while (running.get() && mqttClient != null && mqttClient.isConnected()) {
+            try {
                 mqttClient.subscribe(
                         new String[]{TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, ACK_TOPIC_FILTER},
                         new int[]{1, 1, 1}
                 );
                 log.info("Subscribed to MQTT topics: {}, {}, {}",
                         TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, ACK_TOPIC_FILTER);
+                return;
+            } catch (MqttException ex) {
+                log.error("Failed to subscribe to MQTT topics ({}); retrying in {} ms",
+                        ex.getMessage(), mqttProperties.getReconnectDelayMs());
+                try {
+                    Thread.sleep(mqttProperties.getReconnectDelayMs());
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
-        } catch (MqttException ex) {
-            log.error("Failed to subscribe to MQTT topics: {}", ex.getMessage(), ex);
         }
     }
 
@@ -171,6 +185,10 @@ public class MqttGatewayService implements MqttCallbackExtended {
         try {
             if ("telemetry".equals(channel)) {
                 TelemetryPayload telemetry = objectMapper.readValue(payload, TelemetryPayload.class);
+                if (telemetry == null) {
+                    log.warn("Ignoring null telemetry JSON on topic {}", topic);
+                    return;
+                }
                 List<AlertPayload> alerts = telemetryProcessingService.processTelemetry(deviceId, telemetry);
                 alerts.forEach(this::publishAlert);
             } else if ("status".equals(channel)) {
@@ -178,6 +196,10 @@ public class MqttGatewayService implements MqttCallbackExtended {
                 alert.ifPresent(this::publishAlert);
             } else if ("ack".equals(channel)) {
                 CommandAckPayload ack = objectMapper.readValue(payload, CommandAckPayload.class);
+                if (ack == null) {
+                    log.warn("Ignoring null ACK JSON on topic {}", topic);
+                    return;
+                }
                 telemetryProcessingService.processCommandAck(deviceId, ack);
             }
         } catch (JsonProcessingException ex) {
@@ -232,8 +254,8 @@ public class MqttGatewayService implements MqttCallbackExtended {
     @PreDestroy
     public void shutdown() {
         running.set(false);
-        messageExecutor.shutdownNow();
-        lifecycleExecutor.shutdownNow();
+        shutdownExecutor(messageExecutor);
+        shutdownExecutor(lifecycleExecutor);
         if (mqttClient != null) {
             try {
                 if (mqttClient.isConnected()) {
@@ -243,6 +265,18 @@ public class MqttGatewayService implements MqttCallbackExtended {
             } catch (MqttException ex) {
                 log.debug("Error closing MQTT client: {}", ex.getMessage());
             }
+        }
+    }
+
+    private static void shutdownExecutor(ExecutorService executor) {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(3, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException ie) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 }

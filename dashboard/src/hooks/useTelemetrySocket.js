@@ -4,13 +4,16 @@ import SockJS from 'sockjs-client';
 
 const WS_URL = import.meta.env.VITE_WS_URL || '/ws';
 
-export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
+export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck, onReconnect }) {
   const [connected, setConnected] = useState(false);
 
-  const handlersRef = useRef({ onTelemetry, onStatus, onAlert, onAck });
-  handlersRef.current = { onTelemetry, onStatus, onAlert, onAck };
+  const handlersRef = useRef({ onTelemetry, onStatus, onAlert, onAck, onReconnect });
+  handlersRef.current = { onTelemetry, onStatus, onAlert, onAck, onReconnect };
 
   useEffect(() => {
+    let active = true;
+    let hasConnectedOnce = false;
+
     const client = new Client({
       webSocketFactory: () => new SockJS(WS_URL),
       reconnectDelay: 3000,
@@ -18,9 +21,16 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
       heartbeatOutgoing: 10000,
       debug: () => {},
       onConnect: () => {
+        if (!active) return;
         setConnected(true);
 
+        if (hasConnectedOnce) {
+          handlersRef.current.onReconnect?.();
+        }
+        hasConnectedOnce = true;
+
         client.subscribe('/topic/telemetry', (frame) => {
+          if (!active) return;
           try {
             const payload = JSON.parse(frame.body);
             handlersRef.current.onTelemetry?.(payload);
@@ -30,6 +40,7 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
         });
 
         client.subscribe('/topic/status', (frame) => {
+          if (!active) return;
           try {
             const payload = JSON.parse(frame.body);
             handlersRef.current.onStatus?.(payload);
@@ -39,6 +50,7 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
         });
 
         client.subscribe('/topic/alerts', (frame) => {
+          if (!active) return;
           try {
             const payload = JSON.parse(frame.body);
             handlersRef.current.onAlert?.(payload);
@@ -48,6 +60,7 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
         });
 
         client.subscribe('/topic/acks', (frame) => {
+          if (!active) return;
           try {
             const payload = JSON.parse(frame.body);
             handlersRef.current.onAck?.(payload);
@@ -57,20 +70,21 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
         });
       },
       onDisconnect: () => {
-        setConnected(false);
+        if (active) setConnected(false);
       },
       onWebSocketClose: () => {
-        setConnected(false);
+        if (active) setConnected(false);
       },
       onStompError: (frame) => {
         console.error('STOMP broker error:', frame.headers?.message, frame.body);
-        setConnected(false);
+        if (active) setConnected(false);
       },
     });
 
     client.activate();
 
     return () => {
+      active = false;
       client.deactivate();
     };
   }, []);

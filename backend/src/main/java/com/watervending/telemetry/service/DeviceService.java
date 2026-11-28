@@ -25,9 +25,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class DeviceService {
+
+    private static final Pattern DEVICE_ID_PATTERN = Pattern.compile("^[a-z0-9-]+$");
+    private static final int MAX_COMMAND_MESSAGE_LENGTH = 512;
 
     private static final Set<String> ALLOWED_ACTIONS = Set.of(
             "LOCK",
@@ -66,26 +70,32 @@ public class DeviceService {
     public List<DeviceDto> listDevices() {
         return deviceRepository.findAllByOrderByDeviceIdAsc()
                 .stream()
-                .map(device -> {
-                    ensureGeoDefaultsInView(device);
-                    DeviceAnalyticsDto analytics = deviceAnalyticsService.computeForDevice(device);
-                    return DeviceDto.from(device, false, analytics);
-                })
+                .map(this::toDeviceDtoWithGeoDefaults)
                 .toList();
     }
 
     @Transactional(readOnly = true)
+    public DeviceDto getDevice(String deviceId) {
+        String validId = validateDeviceId(deviceId);
+        Device device = deviceRepository.findById(validId)
+                .orElseThrow(() -> new DeviceNotFoundException(validId));
+        return toDeviceDtoWithGeoDefaults(device);
+    }
+
+    @Transactional(readOnly = true)
     public DeviceAnalyticsDto getDeviceAnalytics(String deviceId) {
-        Device device = deviceRepository.findById(deviceId)
-                .orElseThrow(() -> new DeviceNotFoundException(deviceId));
+        String validId = validateDeviceId(deviceId);
+        Device device = deviceRepository.findById(validId)
+                .orElseThrow(() -> new DeviceNotFoundException(validId));
         return deviceAnalyticsService.computeForDevice(device);
     }
 
     @Transactional(readOnly = true)
     public List<TelemetryRecordDto> getRecentTelemetry(String deviceId, int limit) {
+        String validId = validateDeviceId(deviceId);
         int safeLimit = Math.max(1, Math.min(limit, 500));
         List<TelemetryRecord> latestDesc = new ArrayList<>(
-                telemetryRecordRepository.findByDeviceIdOrderByTimestampDesc(deviceId, PageRequest.of(0, safeLimit))
+                telemetryRecordRepository.findByDeviceIdOrderByTimestampDesc(validId, PageRequest.of(0, safeLimit))
         );
         // Return chronologically ascending so frontend charts render left-to-right
         Collections.reverse(latestDesc);
@@ -105,18 +115,20 @@ public class DeviceService {
 
     @Transactional(readOnly = true)
     public List<CommandAckDto> getRecentCommands(String deviceId, int limit) {
+        String validId = validateDeviceId(deviceId);
         int safeLimit = Math.max(1, Math.min(limit, 200));
-        return commandLogRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId, PageRequest.of(0, safeLimit))
+        return commandLogRepository.findByDeviceIdOrderByCreatedAtDesc(validId, PageRequest.of(0, safeLimit))
                 .stream()
                 .map(CommandAckDto::from)
                 .toList();
     }
 
     public CommandResponse sendCommand(String deviceId, String rawAction) {
-        if (deviceId == null || deviceId.isBlank()) {
-            throw new IllegalArgumentException("deviceId must not be blank");
+        String trimmedDeviceId = validateDeviceId(deviceId);
+        if (!deviceRepository.existsById(trimmedDeviceId)) {
+            throw new DeviceNotFoundException(trimmedDeviceId);
         }
-        String trimmedDeviceId = deviceId.trim();
+
         String action = rawAction == null ? "" : rawAction.trim().toUpperCase(Locale.ROOT);
         if (!ALLOWED_ACTIONS.contains(action)) {
             throw new IllegalArgumentException(
@@ -140,7 +152,7 @@ public class DeviceService {
             mqttGatewayService.publishCommand(commandId, trimmedDeviceId, action, now);
         } catch (RuntimeException ex) {
             commandLog.setStatus(CommandLog.STATUS_FAILED);
-            commandLog.setMessage(ex.getMessage());
+            commandLog.setMessage(truncate(ex.getMessage(), MAX_COMMAND_MESSAGE_LENGTH));
             commandLog.setExecutedAt(Instant.now());
             commandLogRepository.save(commandLog);
             throw ex;
@@ -149,15 +161,54 @@ public class DeviceService {
         return new CommandResponse(commandId, trimmedDeviceId, action, CommandLog.STATUS_PENDING, now);
     }
 
-    private void ensureGeoDefaultsInView(Device device) {
-        if (device.getLatitude() == null || device.getLongitude() == null) {
-            DeviceCatalog.GeoPreset preset = DeviceCatalog.forDevice(device.getDeviceId());
-            if (device.getLatitude() == null) {
-                device.setLatitude(preset.latitude());
-            }
-            if (device.getLongitude() == null) {
-                device.setLongitude(preset.longitude());
-            }
+    private String validateDeviceId(String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new IllegalArgumentException("deviceId must not be blank");
         }
+        String trimmed = deviceId.trim();
+        if (!DEVICE_ID_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("Invalid deviceId '" + trimmed + "'. Must match ^[a-z0-9-]+$");
+        }
+        return trimmed;
+    }
+
+    private DeviceDto toDeviceDtoWithGeoDefaults(Device device) {
+        DeviceAnalyticsDto analytics = deviceAnalyticsService.computeForDevice(device);
+        Double lat = device.getLatitude();
+        Double lng = device.getLongitude();
+        String location = device.getLocation();
+        if (lat == null || lng == null || location == null || location.isBlank()) {
+            DeviceCatalog.GeoPreset preset = DeviceCatalog.forDevice(device.getDeviceId());
+            if (lat == null) lat = preset.latitude();
+            if (lng == null) lng = preset.longitude();
+            if (location == null || location.isBlank()) location = preset.location();
+        }
+        return new DeviceDto(
+                device.getDeviceId(),
+                location,
+                lat,
+                lng,
+                device.getStatus(),
+                device.getWaterLevel(),
+                device.getTds(),
+                device.getTemperature(),
+                device.getLitersSold(),
+                device.getLocked(),
+                Boolean.TRUE.equals(device.getSensorError()),
+                false,
+                device.getUptimeSec(),
+                device.getLastSeen(),
+                analytics.consumptionRateLitersPerHour(),
+                analytics.estimatedHoursRemaining(),
+                analytics.dailyRevenueUzs(),
+                analytics.bufferedRecordsCount()
+        );
+    }
+
+    private static String truncate(String value, int maxLen) {
+        if (value == null || value.length() <= maxLen) {
+            return value;
+        }
+        return value.substring(0, maxLen);
     }
 }

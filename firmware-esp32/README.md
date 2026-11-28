@@ -10,7 +10,7 @@ Because the backend, PostgreSQL database, React Leaflet dashboard, and Telegram 
 
 | Component | ESP32 Pin(s) | Simulated Role |
 | :--- | :--- | :--- |
-| **HC-SR04 Ultrasonic** | `TRIG=GPIO5`, `ECHO=GPIO18`, `VCC=VIN` | Water tank level (`10 cm` = 100%, `200 cm` = 0%) |
+| **HC-SR04 Ultrasonic** | `TRIG=GPIO5`, `ECHO=GPIO18`, `VCC=VIN` *(add 5V→3.3V divider on physical ESP32)* | Water tank level (`10 cm` = 100%, `200 cm` = 0%) |
 | **DHT22 Sensor** | `SDA=GPIO15`, `VCC=3V3` | Water tank temperature (`°C`) |
 | **Slide Potentiometer** | `SIG=GPIO34` *(ADC1 — Wi-Fi safe)*, `VCC=3V3` | TDS water quality (`0–150 ppm`) |
 | **Green LED** (+ 220Ω) | `GPIO25` | Active / Operational & Dispensing blink |
@@ -39,8 +39,9 @@ This option connects the simulated ESP32 directly to your local Docker Compose M
    arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build sketch.ino
    ```
 
-4. **Confirm `MQTT_HOST` in `sketch.ino`** is set to:
+4. **Set `#define USE_WOKWI_CLOUD_BRIDGE 0` in `sketch.ino`** so `MQTT_HOST` uses:
    ```cpp
+   #define USE_WOKWI_CLOUD_BRIDGE 0
    const char* MQTT_HOST = "host.wokwi.internal";
    const uint16_t MQTT_PORT = 1883;
    const char* MQTT_USER = "vending-04";
@@ -62,7 +63,7 @@ Our local Docker Mosquitto automatically bridges `vending-04` to `broker.emqx.io
    - `firmware-esp32/diagram.json` -> **`diagram.json`** tab
    - `firmware-esp32/libraries.txt` -> **`Library Manager`** / **`libraries.txt`** tab
 3. Click **Start Simulation (▶)** on `wokwi.com`!
-4. Within 5 seconds, **`vending-04` (Amir Temur Square)** appears LIVE on your local dashboard (`http://localhost:3001`) and receives commands (`LOCK` / `UNLOCK` / `REFILL` / `REBOOT`) through the bridge!
+4. Within 5 seconds, **`vending-04` (Amir Temur Square)** appears LIVE on your local dashboard (`http://localhost:3000`, or `http://localhost:${DASHBOARD_PORT}`) and receives commands (`LOCK` / `UNLOCK` / `REFILL` / `REBOOT` / `SIMULATE_DROP`) through the bridge!
 
 *(For Option A — direct local LAN / VS Code Wokwi Gateway without the bridge — set `#define USE_WOKWI_CLOUD_BRIDGE 0` in `sketch.ino`.)*
 

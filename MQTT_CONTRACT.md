@@ -81,6 +81,8 @@ This document defines the canonical MQTT messaging contract shared by all servic
 | `timestamp` | `string` | Yes | ISO-8601 UTC | UTC timestamp when the reading was recorded (preserved during offline buffering). |
 | `sensor_error` | `boolean` | Optional | `true` / `false` | Defaults to `false`; `true` signals a hardware/sensor read fault. |
 | `buffered` | `boolean` | Optional | `true` / `false` | Defaults to `false`; `true` indicates a replayed record flushed from offline local storage. |
+| `lat` | `number` (float) | Optional | `-90.0` – `90.0` | GPS latitude (overrides backend preset when provided, e.g., `41.3111` for `vending-04` ESP32). |
+| `lng` | `number` (float) | Optional | `-180.0` – `180.0` | GPS longitude (overrides backend preset when provided, e.g., `69.2797` for `vending-04` ESP32). |
 
 #### Example Payloads
 

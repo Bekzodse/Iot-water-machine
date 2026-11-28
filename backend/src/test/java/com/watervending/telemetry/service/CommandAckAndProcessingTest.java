@@ -18,16 +18,18 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class CommandAckAndProcessingTest {
 
     @Test
-    void sendCommandCreatesPendingLogAndAckTransitionsToExecutedAndBroadcasts() {
+    void sendCommandCreatesPendingLogAndAckTransitionsToExecutedAndBroadcastsOnce() {
         DeviceRepository deviceRepo = mock(DeviceRepository.class);
         TelemetryRecordRepository telemetryRepo = mock(TelemetryRecordRepository.class);
         AlertLogRepository alertRepo = mock(AlertLogRepository.class);
@@ -36,6 +38,7 @@ class CommandAckAndProcessingTest {
         SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
         DeviceAnalyticsService analyticsService = new DeviceAnalyticsService(telemetryRepo, new PricingProperties());
 
+        when(deviceRepo.existsById("vending-01")).thenReturn(true);
         when(commandRepo.save(any(CommandLog.class))).thenAnswer(inv -> inv.getArgument(0));
 
         DeviceService deviceService = new DeviceService(
@@ -80,6 +83,33 @@ class CommandAckAndProcessingTest {
         assertThat(ackDto.executedAt()).isEqualTo(executedAt);
         assertThat(pendingLog.getStatus()).isEqualTo(CommandLog.STATUS_EXECUTED);
 
-        verify(messagingTemplate).convertAndSend(eq("/topic/acks"), eq(ackDto));
+        // 3. Duplicate QoS 1 redelivery should be idempotent (no duplicate broadcast)
+        processingService.processCommandAck("vending-01", ackPayload);
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/acks"), eq(ackDto));
+
+        // 4. Spoofed device_id on another device's ACK topic must be rejected
+        CommandAckDto spoofed = processingService.processCommandAck("vending-02", ackPayload);
+        assertThat(spoofed).isNull();
+    }
+
+    @Test
+    void sendCommandRejectsUnknownDeviceAndInvalidDeviceId() {
+        DeviceRepository deviceRepo = mock(DeviceRepository.class);
+        TelemetryRecordRepository telemetryRepo = mock(TelemetryRecordRepository.class);
+        AlertLogRepository alertRepo = mock(AlertLogRepository.class);
+        CommandLogRepository commandRepo = mock(CommandLogRepository.class);
+        MqttGatewayService mqttGateway = mock(MqttGatewayService.class);
+        DeviceAnalyticsService analyticsService = new DeviceAnalyticsService(telemetryRepo, new PricingProperties());
+
+        when(deviceRepo.existsById("vending-99")).thenReturn(false);
+
+        DeviceService deviceService = new DeviceService(
+                deviceRepo, telemetryRepo, alertRepo, commandRepo, analyticsService, mqttGateway
+        );
+
+        assertThatThrownBy(() -> deviceService.sendCommand("vending-99", "LOCK"))
+                .isInstanceOf(DeviceNotFoundException.class);
+        assertThatThrownBy(() -> deviceService.sendCommand("vending/+/evil", "LOCK"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

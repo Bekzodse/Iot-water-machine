@@ -18,14 +18,13 @@ services:
       WOKWI_BRIDGE_PREFIX: ${WOKWI_BRIDGE_PREFIX:-bekzod-water-iot-04}
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./mosquitto/config/acl:/mosquitto/config/acl.src:ro
       - ./mosquitto/docker-entrypoint.sh:/docker-entrypoint-init.sh:ro
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -u \"$$MQTT_BACKEND_USERNAME\" -P \"$$MQTT_BACKEND_PASSWORD\" -t '$$SYS/broker/version' -C 1 -i healthcheck -W 3 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -u \"$$MQTT_BACKEND_USERNAME\" -P \"$$MQTT_BACKEND_PASSWORD\" -t '$$SYS/broker/version' -C 1 -W 2 >/dev/null 2>&1 || exit 1"]
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 10
       start_period: 3s
     networks:
@@ -44,7 +43,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vending_user} -d ${POSTGRES_DB:-water_vending}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -67,10 +66,10 @@ services:
       - "${BACKEND_PORT:-8080}:8080"
     environment:
       BACKEND_PORT: 8080
-      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-water_vending}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:5432/${POSTGRES_DB:-water_vending}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-vending_user}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-vending_pass}
-      MQTT_BROKER_URL: tcp://${MQTT_HOST:-mosquitto}:${MQTT_PORT:-1883}
+      MQTT_BROKER_URL: tcp://${MQTT_HOST:-mosquitto}:1883
       MQTT_CLIENT_ID: water-vending-backend
       MQTT_USERNAME: ${MQTT_BACKEND_USERNAME:-backend}
       MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD:-backend_secret}
@@ -102,7 +101,7 @@ services:
       DEVICE_LAT: "41.2858"
       DEVICE_LNG: "69.2036"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
-      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_PORT: 1883
       MQTT_USERNAME: vending-01
       MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "85.0"
@@ -128,7 +127,7 @@ services:
       DEVICE_LAT: "41.3672"
       DEVICE_LNG: "69.2869"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
-      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_PORT: 1883
       MQTT_USERNAME: vending-02
       MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "22.0"
@@ -154,7 +153,7 @@ services:
       DEVICE_LAT: "41.3455"
       DEVICE_LNG: "69.2070"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
-      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_PORT: 1883
       MQTT_USERNAME: vending-03
       MQTT_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       INITIAL_WATER_LEVEL: "60.0"
@@ -177,7 +176,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
-      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_PORT: 1883
       MQTT_USERNAME: ${MQTT_BOT_USERNAME:-telegram_bot}
       MQTT_PASSWORD: ${MQTT_BOT_PASSWORD:-bot_secret}
       BACKEND_URL: http://backend:8080

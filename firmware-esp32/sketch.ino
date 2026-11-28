@@ -6,7 +6,7 @@
  * Spring Boot backend, React Leaflet Map (Amir Temur Square), and Telegram Bot seamlessly.
  *
  * Wiring (matches diagram.json):
- *   - HC-SR04 Ultrasonic : TRIG=GPIO5,  ECHO=GPIO18  (Water level 0–100%)
+ *   - HC-SR04 Ultrasonic : TRIG=GPIO5,  ECHO=GPIO18  (Water level 0–100%; use 5V->3.3V divider on real hardware)
  *   - DHT22 Sensor       : SDA=GPIO15                (Water temperature °C)
  *   - Slide Potentiometer: SIG=GPIO34 (ADC1 Wi-Fi safe) (TDS 0–150 ppm)
  *   - Green LED          : GPIO25                    (Active / Dispensing)
@@ -75,8 +75,10 @@ constexpr float TANK_EMPTY_CM = 200.0f;  // >= 200 cm -> 0% empty
 // Timings
 constexpr unsigned long TELEMETRY_INTERVAL_MS = 5000;
 constexpr unsigned long REBOOT_PAUSE_MS       = 5000;
+constexpr unsigned long DROP_DURATION_MS      = 20000;
 constexpr unsigned long DEBOUNCE_MS           = 50;
 constexpr unsigned long LONG_PRESS_MS         = 1500;
+constexpr int RAM_BUFFER_CAPACITY             = 12;
 
 // =============================================================================
 // Global State
@@ -87,19 +89,31 @@ DHT dht(PIN_DHT, DHT_TYPE);
 
 bool isLocked = false;
 bool isRebooting = false;
+bool isNetworkDropped = false;
 unsigned long rebootStartedAt = 0;
+unsigned long dropStartedAt = 0;
 unsigned long bootMillis = 0;
 unsigned long lastTelemetryAt = 0;
 unsigned long lastReconnectAttemptAt = 0;
+bool firstMqttAttempt = true;
 
 // Simulated dispensing & refill state
 float litersSold = 0.0f;
 bool refillOverrideActive = false;
 float lastUltrasonicCm = -1.0f;
 
+// DHT22 transient NaN debounce
+float lastValidTempC = 14.2f;
+int consecutiveDhtNaN = 0;
+
 // Fault injection support (from Dashboard Fault Injection Drawer)
 int tdsSpikeCyclesLeft = 0;
 int sensorFaultCyclesLeft = 0;
+
+// Lightweight in-RAM Store-and-Forward ring buffer for SIMULATE_DROP / outages
+String ramBuffer[RAM_BUFFER_CAPACITY];
+int ramBufHead = 0;
+int ramBufCount = 0;
 
 // Button debounce state
 bool lastButtonReading = HIGH;
@@ -163,7 +177,7 @@ float readTdsPpm() {
 
 void updateStatusLeds(float waterLevel, float tds, bool sensorError) {
   bool alertActive = (waterLevel < 15.0f) || (tds > 80.0f) || sensorError;
-  if (!mqttClient.connected() || isRebooting) {
+  if (!mqttClient.connected() || isRebooting || isNetworkDropped) {
     digitalWrite(PIN_LED_GREEN, LOW);
     digitalWrite(PIN_LED_RED, HIGH);
     return;
@@ -189,6 +203,35 @@ void blinkLed(int pin, int times, int delayMs) {
   digitalWrite(pin, original);
 }
 
+void enqueueRamBuffer(const String& payloadJson) {
+  int tail = (ramBufHead + ramBufCount) % RAM_BUFFER_CAPACITY;
+  ramBuffer[tail] = payloadJson;
+  if (ramBufCount < RAM_BUFFER_CAPACITY) {
+    ramBufCount++;
+  } else {
+    ramBufHead = (ramBufHead + 1) % RAM_BUFFER_CAPACITY;
+  }
+  Serial.printf("[BUFFER] Stored offline telemetry in RAM (%d/%d)\n", ramBufCount, RAM_BUFFER_CAPACITY);
+}
+
+void flushRamBuffer() {
+  if (ramBufCount == 0 || !mqttClient.connected()) return;
+  Serial.printf("[BUFFER] Flushing %d buffered record(s) in chronological order...\n", ramBufCount);
+  while (ramBufCount > 0 && mqttClient.connected()) {
+    String& item = ramBuffer[ramBufHead];
+    bool ok = mqttClient.publish(TOPIC_TELEMETRY, item.c_str(), false);
+    if (!ok) {
+      Serial.println("[BUFFER] Publish failed mid-flush; will retry");
+      break;
+    }
+    Serial.printf("[BUFFER] FLUSHED -> %s\n", item.c_str());
+    ramBufHead = (ramBufHead + 1) % RAM_BUFFER_CAPACITY;
+    ramBufCount--;
+    mqttClient.loop();
+    delay(50);
+  }
+}
+
 // =============================================================================
 // MQTT Publishing: Telemetry & Closed-Loop Command ACK
 // =============================================================================
@@ -196,7 +239,7 @@ void publishAck(const String& commandId, const String& action, const char* statu
 #if ARDUINOJSON_VERSION_MAJOR >= 7
   JsonDocument doc;
 #else
-  StaticJsonDocument<384> doc;
+  StaticJsonDocument<512> doc;
 #endif
   doc["command_id"] = commandId;
   doc["device_id"] = DEVICE_ID;
@@ -209,15 +252,19 @@ void publishAck(const String& commandId, const String& action, const char* statu
     doc["timestamp"] = ts;
   }
 
-  char buffer[384];
-  serializeJson(doc, buffer, sizeof(buffer));
+  char buffer[512];
+  size_t len = serializeJson(doc, buffer, sizeof(buffer));
+  if (len == 0 || len >= sizeof(buffer)) {
+    Serial.println("[ACK] Serialization truncated — aborting publish");
+    return;
+  }
 
   bool ok = mqttClient.publish(TOPIC_ACK, buffer, false);
   Serial.printf("[ACK] %s -> %s (%s)\n", ok ? "SENT" : "FAIL", buffer, TOPIC_ACK);
 }
 
 void publishTelemetry() {
-  if (!mqttClient.connected() || isRebooting) {
+  if (isRebooting) {
     return;
   }
 
@@ -225,20 +272,33 @@ void publishTelemetry() {
   float waterLevel = computeWaterLevelPct(distanceCm);
   float tds = readTdsPpm();
   float temp = dht.readTemperature();
-  bool sensorError = false;
+  if (isnan(temp)) {
+    delay(40);
+    temp = dht.readTemperature();
+  }
 
+  bool sensorError = false;
   if (sensorFaultCyclesLeft > 0) {
     sensorFaultCyclesLeft--;
     sensorError = true;
     temp = -99.0f;
   } else if (isnan(temp)) {
-    sensorError = true;
-    temp = -99.0f;
+    consecutiveDhtNaN++;
+    if (consecutiveDhtNaN >= 2) {
+      sensorError = true;
+      temp = -99.0f;
+    } else {
+      temp = lastValidTempC;
+    }
   } else {
+    consecutiveDhtNaN = 0;
     temp = roundf(temp * 10.0f) / 10.0f;
+    lastValidTempC = temp;
   }
 
   updateStatusLeds(waterLevel, tds, sensorError);
+
+  bool offlineMode = !mqttClient.connected() || isNetworkDropped;
 
 #if ARDUINOJSON_VERSION_MAJOR >= 7
   JsonDocument doc;
@@ -253,7 +313,7 @@ void publishTelemetry() {
   doc["locked"] = isLocked;
   doc["uptime_sec"] = (millis() - bootMillis) / 1000UL;
   doc["sensor_error"] = sensorError;
-  doc["buffered"] = false;
+  doc["buffered"] = offlineMode;
   doc["lat"] = DEVICE_LAT;
   doc["lng"] = DEVICE_LNG;
 
@@ -263,10 +323,26 @@ void publishTelemetry() {
   }
 
   char payload[512];
-  serializeJson(doc, payload, sizeof(payload));
+  size_t len = serializeJson(doc, payload, sizeof(payload));
+  if (len == 0 || len >= sizeof(payload)) {
+    Serial.println("[TELEMETRY] Serialization truncated — aborting publish");
+    return;
+  }
+
+  if (offlineMode) {
+    enqueueRamBuffer(String(payload));
+    return;
+  }
 
   bool ok = mqttClient.publish(TOPIC_TELEMETRY, payload, false);
-  Serial.printf("[TELEMETRY] %s -> %s\n", ok ? "PUB" : "ERR", payload);
+  if (!ok) {
+    doc["buffered"] = true;
+    serializeJson(doc, payload, sizeof(payload));
+    enqueueRamBuffer(String(payload));
+    Serial.println("[TELEMETRY] Publish failed -> buffered in RAM");
+  } else {
+    Serial.printf("[TELEMETRY] PUB -> %s\n", payload);
+  }
 }
 
 // =============================================================================
@@ -283,7 +359,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 #if ARDUINOJSON_VERSION_MAJOR >= 7
   JsonDocument doc;
 #else
-  StaticJsonDocument<384> doc;
+  StaticJsonDocument<512> doc;
 #endif
   DeserializationError err = deserializeJson(doc, raw);
   if (err) {
@@ -330,6 +406,21 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (action == "SIMULATE_SENSOR_FAULT") {
     sensorFaultCyclesLeft = 2;
     publishAck(commandId, action, "EXECUTED", "ESP32 sensor fault (-99C) scheduled for 2 cycles");
+  } else if (action == "SIMULATE_DROP") {
+    if (isNetworkDropped) {
+      publishAck(commandId, action, "FAILED", "ESP32 network drop already in progress");
+      return;
+    }
+    isNetworkDropped = true;
+    dropStartedAt = millis();
+    publishAck(commandId, action, "EXECUTED", "ESP32 simulating 20s disconnect with RAM store-and-forward");
+    mqttClient.publish(TOPIC_STATUS, "OFFLINE", true);
+    mqttClient.loop();
+    delay(100);
+    mqttClient.disconnect();
+    digitalWrite(PIN_LED_GREEN, LOW);
+    digitalWrite(PIN_LED_RED, HIGH);
+    Serial.println("[DROP] Disconnected for 20s; buffering telemetry in RAM...");
   } else {
     publishAck(commandId, action, "FAILED", "Unsupported command action on ESP32 node");
   }
@@ -341,13 +432,23 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 void connectWifi() {
   if (WiFi.status() == WL_CONNECTED) return;
 
+  digitalWrite(PIN_LED_GREEN, LOW);
+  digitalWrite(PIN_LED_RED, HIGH);
+
   Serial.printf("[WIFI] Connecting to %s", WIFI_SSID);
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
 
+  unsigned long startAttempt = millis();
   while (WiFi.status() != WL_CONNECTED) {
     delay(300);
     Serial.print(".");
+    if (millis() - startAttempt > 15000) {
+      Serial.println("\n[WIFI] Retry timeout — restarting WiFi.begin()");
+      WiFi.disconnect(true);
+      WiFi.begin(WIFI_SSID, WIFI_PASS);
+      startAttempt = millis();
+    }
   }
   Serial.printf("\n[WIFI] Connected! IP=%s\n", WiFi.localIP().toString().c_str());
 
@@ -356,10 +457,11 @@ void connectWifi() {
 }
 
 void ensureMqttConnected() {
-  if (mqttClient.connected()) return;
+  if (mqttClient.connected() || isNetworkDropped) return;
 
   unsigned long now = millis();
-  if (now - lastReconnectAttemptAt < 3000) return;
+  if (!firstMqttAttempt && (now - lastReconnectAttemptAt < 3000)) return;
+  firstMqttAttempt = false;
   lastReconnectAttemptAt = now;
 
   String clientId = String("esp32-bekzod-04-") + String((uint32_t)esp_random(), HEX);
@@ -391,10 +493,13 @@ void ensureMqttConnected() {
   if (connected) {
     Serial.println("[MQTT] Connected & authenticated!");
     mqttClient.subscribe(TOPIC_COMMAND, 1);
-    mqttClient.publish(TOPIC_STATUS, "ONLINE", true);
-    Serial.printf("[MQTT] Subscribed to %s and published retained ONLINE\n", TOPIC_COMMAND);
-    publishTelemetry();
-    lastTelemetryAt = millis();
+    if (!isRebooting) {
+      mqttClient.publish(TOPIC_STATUS, "ONLINE", true);
+      Serial.printf("[MQTT] Subscribed to %s and published retained ONLINE\n", TOPIC_COMMAND);
+      flushRamBuffer();
+      publishTelemetry();
+      lastTelemetryAt = millis();
+    }
   } else {
     Serial.printf("[MQTT] Connect failed (rc=%d). Retrying in 3s...\n", mqttClient.state());
     digitalWrite(PIN_LED_GREEN, LOW);
@@ -480,10 +585,19 @@ void loop() {
     connectWifi();
   }
 
-  ensureMqttConnected();
-  mqttClient.loop();
-
   unsigned long now = millis();
+
+  // Resume MQTT after simulated 20s network drop
+  if (isNetworkDropped && (now - dropStartedAt >= DROP_DURATION_MS)) {
+    isNetworkDropped = false;
+    firstMqttAttempt = true;
+    Serial.println("[DROP] Network restored — reconnecting MQTT and flushing RAM buffer...");
+  }
+
+  ensureMqttConnected();
+  if (mqttClient.connected()) {
+    mqttClient.loop();
+  }
 
   // Handle simulated 5-second remote reboot
   if (isRebooting) {

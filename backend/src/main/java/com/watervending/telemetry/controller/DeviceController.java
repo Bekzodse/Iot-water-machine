@@ -42,6 +42,18 @@ public class DeviceController {
         return ResponseEntity.ok(deviceService.listDevices());
     }
 
+    @GetMapping("/{deviceId}")
+    @Operation(
+            summary = "Get a single vending machine snapshot",
+            description = "Returns live telemetry, Tashkent geolocation, depletion forecast, and daily revenue for a specific vending machine."
+    )
+    public ResponseEntity<DeviceDto> getDevice(
+            @Parameter(description = "Unique kiosk identifier", example = "vending-01")
+            @PathVariable String deviceId
+    ) {
+        return ResponseEntity.ok(deviceService.getDevice(deviceId));
+    }
+
     @GetMapping("/{deviceId}/telemetry")
     @Operation(
             summary = "Get recent telemetry history",

@@ -4,8 +4,8 @@ Features:
 - Periodic telemetry publishing over MQTT (paho-mqtt v2 Callback API) with LWT & retained status.
 - Closed-loop control: publishes command ACKs to `vending/{device_id}/ack` with the exact `command_id`.
 - Store-and-Forward offline buffering: persists unsent telemetry in a local SQLite database
-  (up to 200 records) during broker disconnects and flushes chronologically with `"buffered": true`
-  upon reconnect before resuming normal streaming.
+  (up to 200 records, WAL mode) during broker disconnects and flushes chronologically with
+  `"buffered": true` upon reconnect, deleting each row ONLY after QoS 1 PUBACK confirmation.
 - Fault injection commands: `SIMULATE_TDS_SPIKE`, `SIMULATE_SENSOR_FAULT`, `SIMULATE_DROP`.
 """
 
@@ -69,17 +69,20 @@ def _utc_now_iso() -> str:
 
 
 class SqliteTelemetryBuffer:
-    """Thread-safe local SQLite Store-and-Forward buffer with FIFO cap."""
+    """Thread-safe local SQLite Store-and-Forward buffer with WAL durability and FIFO cap."""
 
     def __init__(self, db_path: str, max_records: int = 200) -> None:
         self.db_path = db_path
         self.max_records = max_records
         self._lock = threading.Lock()
+        self._closed = False
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._init_schema()
 
     def _init_schema(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS buffered_telemetry (
@@ -96,6 +99,8 @@ class SqliteTelemetryBuffer:
         encoded = json.dumps(payload)
         created_at = str(payload.get("timestamp") or _utc_now_iso())
         with self._lock:
+            if self._closed:
+                return 0
             self._conn.execute(
                 "INSERT INTO buffered_telemetry (payload, created_at) VALUES (?, ?)",
                 (encoded, created_at),
@@ -119,6 +124,8 @@ class SqliteTelemetryBuffer:
     def fetch_all(self) -> list[tuple[int, dict[str, Any]]]:
         """Return all buffered rows in strict chronological order (oldest first)."""
         with self._lock:
+            if self._closed:
+                return []
             rows = self._conn.execute(
                 "SELECT id, payload FROM buffered_telemetry ORDER BY id ASC"
             ).fetchall()
@@ -132,28 +139,35 @@ class SqliteTelemetryBuffer:
 
     def delete(self, row_id: int) -> None:
         with self._lock:
+            if self._closed:
+                return
             self._conn.execute("DELETE FROM buffered_telemetry WHERE id = ?", (row_id,))
             self._conn.commit()
 
     def count(self) -> int:
         with self._lock:
+            if self._closed:
+                return 0
             return int(self._conn.execute("SELECT COUNT(*) FROM buffered_telemetry").fetchone()[0])
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            if not self._closed:
+                self._closed = True
+                self._conn.close()
 
 
 class WaterVendingSimulator:
     """Simulates a single hardware-less smart water vending kiosk."""
 
     TANK_CAPACITY_LITERS = 500.0
-    MIN_PURCHASE_PCT = 0.5
-    MAX_PURCHASE_PCT = 2.5
+    MIN_PURCHASE_PCT = 0.15
+    MAX_PURCHASE_PCT = 0.45
+    PURCHASE_PROBABILITY = 0.45
 
     TDS_MIN = 35.0
     TDS_MAX = 55.0
-    TDS_SPIKE_PROBABILITY = 0.03
+    TDS_SPIKE_PROBABILITY = 0.002
     TDS_RARE_SPIKE_MIN = 310.0
     TDS_RARE_SPIKE_MAX = 390.0
     TDS_INJECTED_SPIKE_MIN = 120.0
@@ -195,6 +209,14 @@ class WaterVendingSimulator:
         self.telemetry_interval_sec = telemetry_interval_sec
         self.keepalive_sec = keepalive_sec
 
+        # Allow demo tuning via env vars while maintaining sensible realistic defaults
+        self.purchase_probability = _get_float_env("PURCHASE_PROBABILITY", self.PURCHASE_PROBABILITY, 0.0, 1.0)
+        self.min_purchase_pct = _get_float_env("MIN_PURCHASE_PCT", self.MIN_PURCHASE_PCT, 0.01, 10.0)
+        self.max_purchase_pct = _get_float_env(
+            "MAX_PURCHASE_PCT", max(self.min_purchase_pct, self.MAX_PURCHASE_PCT), self.min_purchase_pct, 10.0
+        )
+        self.tds_spike_probability = _get_float_env("TDS_SPIKE_PROBABILITY", self.TDS_SPIKE_PROBABILITY, 0.0, 1.0)
+
         self.logger = logging.getLogger(f"simulator.{self.device_id}")
 
         # MQTT topics following MQTT_CONTRACT.md
@@ -221,7 +243,7 @@ class WaterVendingSimulator:
         self.boot_time: float = time.monotonic()
         self.rebooting: bool = False
         self.network_dropped: bool = False
-        self._flush_pending: bool = False
+        self._flush_active: bool = False
 
         # Fault-injection counters
         self.tds_spike_cycles_remaining: int = 0
@@ -271,14 +293,7 @@ class WaterVendingSimulator:
                 self.mqtt_port,
                 self.location,
             )
-            # Guard against live telemetry overtaking buffered replays on reconnect
-            has_buffered = self.buffer.count() > 0
-            if has_buffered:
-                with self._state_lock:
-                    self._flush_pending = True
-
             self._connected_event.set()
-
             client.subscribe(self.command_topic, qos=1)
             self.logger.info("Subscribed to command topic: %s", self.command_topic)
 
@@ -288,15 +303,23 @@ class WaterVendingSimulator:
             if not is_rebooting:
                 self._publish_status("ONLINE")
 
-            # Flush any buffered offline telemetry in chronological order before live streaming resumes
-            if has_buffered:
-                threading.Thread(
-                    target=self.flush_buffer,
-                    name=f"flush-{self.device_id}",
-                    daemon=True,
-                ).start()
+            # Spawn a single flush worker if offline records exist
+            self._maybe_start_flush()
         else:
             self.logger.error("Failed to connect to MQTT broker, reason_code=%s", reason_code)
+
+    def _maybe_start_flush(self) -> None:
+        if self.buffer.count() <= 0:
+            return
+        with self._state_lock:
+            if self._flush_active:
+                return
+            self._flush_active = True
+        threading.Thread(
+            target=self.flush_buffer,
+            name=f"flush-{self.device_id}",
+            daemon=True,
+        ).start()
 
     def _on_disconnect(
         self,
@@ -376,6 +399,14 @@ class WaterVendingSimulator:
         )
         return info
 
+    def _schedule_telemetry_publish(self) -> None:
+        """Dispatch immediate telemetry off Paho's network thread to avoid lock deadlock during flush."""
+        threading.Thread(
+            target=self.publish_telemetry,
+            name=f"cmd-pub-{self.device_id}",
+            daemon=True,
+        ).start()
+
     def _handle_command(self, command_id: str, action: str) -> None:
         if action == "LOCK":
             with self._state_lock:
@@ -384,7 +415,7 @@ class WaterVendingSimulator:
             self.logger.info("Device LOCKED — dispensing stopped")
             self._publish_ack(command_id, action, "EXECUTED", "Device locked; dispensing stopped")
             if not is_rebooting:
-                self.publish_telemetry()
+                self._schedule_telemetry_publish()
 
         elif action == "UNLOCK":
             with self._state_lock:
@@ -393,7 +424,7 @@ class WaterVendingSimulator:
             self.logger.info("Device UNLOCKED — dispensing resumed")
             self._publish_ack(command_id, action, "EXECUTED", "Device unlocked; dispensing resumed")
             if not is_rebooting:
-                self.publish_telemetry()
+                self._schedule_telemetry_publish()
 
         elif action == "REFILL":
             with self._state_lock:
@@ -402,7 +433,7 @@ class WaterVendingSimulator:
             self.logger.info("Tank REFILLED — water_level reset to 100.0%")
             self._publish_ack(command_id, action, "EXECUTED", "Tank refilled to 100.0%")
             if not is_rebooting:
-                self.publish_telemetry()
+                self._schedule_telemetry_publish()
 
         elif action == "REBOOT":
             with self._state_lock:
@@ -540,9 +571,9 @@ class WaterVendingSimulator:
             if self.rebooting:
                 return
 
-            # Simulate random water purchase when unlocked and tank is not empty
-            if not self.locked and self.water_level > 0.0:
-                purchase_pct = round(random.uniform(self.MIN_PURCHASE_PCT, self.MAX_PURCHASE_PCT), 2)
+            # Simulate realistic intermittent customer water purchases when unlocked and tank has water
+            if not self.locked and self.water_level > 0.0 and random.random() < self.purchase_probability:
+                purchase_pct = round(random.uniform(self.min_purchase_pct, self.max_purchase_pct), 2)
                 actual_drop_pct = round(min(self.water_level, purchase_pct), 2)
                 liters_dispensed = (actual_drop_pct / 100.0) * self.TANK_CAPACITY_LITERS
 
@@ -562,7 +593,7 @@ class WaterVendingSimulator:
                     self.tds,
                     self.tds_spike_cycles_remaining,
                 )
-            elif random.random() < self.TDS_SPIKE_PROBABILITY:
+            elif self.tds_spike_probability > 0.0 and random.random() < self.tds_spike_probability:
                 self.tds = round(random.uniform(self.TDS_RARE_SPIKE_MIN, self.TDS_RARE_SPIKE_MAX), 2)
                 self.logger.warning("Simulated rare TDS spike: %.2f ppm", self.tds)
             else:
@@ -646,24 +677,36 @@ class WaterVendingSimulator:
                             qos=1,
                             retain=False,
                         )
-                        if info.rc == mqtt.MQTT_ERR_SUCCESS:
-                            try:
-                                info.wait_for_publish(timeout=3.0)
-                            except Exception:
-                                pass
-                            self.buffer.delete(row_id)
-                            flushed += 1
-                            self.logger.info(
-                                "Flushed buffered telemetry [%s] -> water=%.2f%% tds=%.2fppm temp=%.2fC",
-                                payload.get("timestamp"),
-                                payload.get("water_level", 0.0),
-                                payload.get("tds", 0.0),
-                                payload.get("temperature", 0.0),
-                            )
-                        else:
-                            self.logger.warning("Failed to flush buffered row %d (rc=%s)", row_id, info.rc)
+                        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                            self.logger.warning("Failed to queue buffered row %d (rc=%s)", row_id, info.rc)
                             interrupted = True
                             break
+
+                        try:
+                            info.wait_for_publish(timeout=3.0)
+                        except Exception as exc:
+                            self.logger.warning("PUBACK error for buffered row %d: %s", row_id, exc)
+                            interrupted = True
+                            break
+
+                        # Delete row ONLY after QoS 1 PUBACK is confirmed
+                        if not info.is_published():
+                            self.logger.warning(
+                                "Timed out waiting for QoS 1 PUBACK on buffered row %d — retaining in SQLite",
+                                row_id,
+                            )
+                            interrupted = True
+                            break
+
+                        self.buffer.delete(row_id)
+                        flushed += 1
+                        self.logger.info(
+                            "Flushed buffered telemetry [%s] -> water=%.2f%% tds=%.2fppm temp=%.2fC",
+                            payload.get("timestamp"),
+                            payload.get("water_level", 0.0),
+                            payload.get("tds", 0.0),
+                            payload.get("temperature", 0.0),
+                        )
 
                     if interrupted:
                         break
@@ -672,7 +715,7 @@ class WaterVendingSimulator:
                     self.logger.info("Completed Store-and-Forward flush: %d record(s) delivered", flushed)
         finally:
             with self._state_lock:
-                self._flush_pending = False
+                self._flush_active = False
         return flushed
 
     def publish_telemetry(self) -> None:
@@ -681,7 +724,7 @@ class WaterVendingSimulator:
         with self._publish_lock:
             with self._state_lock:
                 is_dropped = self.network_dropped
-                is_flushing = self._flush_pending
+                is_flushing = self._flush_active
 
             if not self._connected_event.is_set() or is_dropped or is_flushing:
                 count = self.buffer.enqueue(payload)
@@ -691,6 +734,12 @@ class WaterVendingSimulator:
                     self.buffer.max_records,
                     payload["water_level"],
                 )
+                return
+
+            # If any stranded buffered rows exist while connected, enqueue and trigger ordered flush
+            if self.buffer.count() > 0:
+                self.buffer.enqueue(payload)
+                self._maybe_start_flush()
                 return
 
             info = self.client.publish(
@@ -735,7 +784,7 @@ class WaterVendingSimulator:
                 )
                 self.client.connect(self.mqtt_host, self.mqtt_port, keepalive=self.keepalive_sec)
                 return
-            except OSError as exc:
+            except Exception as exc:
                 self.logger.warning("MQTT broker unreachable (%s); retrying in 2s...", exc)
                 self._shutdown_event.wait(2.0)
 
@@ -812,18 +861,19 @@ def main() -> None:
         longitude=longitude,
     )
 
-    def _handle_signal(signum: int, _frame: Any) -> None:
-        simulator.logger.info("Received signal %s; shutting down...", signum)
+    def _signal_handler(signum: int, _frame: Any) -> None:
+        simulator.logger.info("Received signal %s; initiating graceful shutdown", signum)
         simulator.stop()
 
-    signal.signal(signal.SIGTERM, _handle_signal)
-    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
 
-    simulator.run()
+    try:
+        simulator.run()
+    except KeyboardInterrupt:
+        simulator.stop()
+        sys.exit(0)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        sys.exit(0)
+    main()

@@ -1,12 +1,13 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 async function request(path, options = {}) {
+  const { headers, ...rest } = options;
   const response = await fetch(`${API_BASE}${path}`, {
+    ...rest,
     headers: {
       'Content-Type': 'application/json',
-      ...(options.headers || {}),
+      ...(headers || {}),
     },
-    ...options,
   });
 
   if (!response.ok) {
@@ -31,10 +32,6 @@ export function fetchDevices() {
 
 export function fetchDeviceTelemetry(deviceId, limit = 30) {
   return request(`/api/devices/${encodeURIComponent(deviceId)}/telemetry?limit=${limit}`);
-}
-
-export function fetchDeviceAnalytics(deviceId) {
-  return request(`/api/devices/${encodeURIComponent(deviceId)}/analytics`);
 }
 
 export function fetchDeviceCommands(deviceId, limit = 10) {

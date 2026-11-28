@@ -12,6 +12,7 @@ import html
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -34,6 +35,8 @@ logging.basicConfig(
 logger = logging.getLogger("telegram-bot")
 
 TASHKENT_TZ = timezone(timedelta(hours=5))
+DEVICE_ID_RE = re.compile(r"^[a-z0-9-]+$")
+TELEGRAM_MAX_LEN = 3950
 
 PLACEHOLDER_TOKENS = {
     "",
@@ -83,6 +86,16 @@ def _parse_int_env(name: str, default: int) -> int:
         return default
 
 
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _truncate_text(text: str, max_len: int = TELEGRAM_MAX_LEN) -> str:
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 20] + "\n... (qisqartirildi)"
+
+
 def format_tashkent_time(raw_timestamp: str) -> str:
     """Convert ISO-8601 UTC timestamp to readable Tashkent time (UTC+5)."""
     if not raw_timestamp or raw_timestamp == "N/A":
@@ -105,20 +118,20 @@ def _build_uzbek_alert_details(
     fallback_message: str,
 ) -> str:
     if alert_type == "LOW_WATER":
-        val_txt = f"{raw_value:.1f}%" if isinstance(raw_value, (int, float)) else "15% dan past"
+        val_txt = f"{raw_value:.1f}%" if _is_number(raw_value) else "15% dan past"
         return f"Suv baki {val_txt} ga tushdi (15% chegaradan past). Bakni to'ldirish kerak."
     if alert_type == "DEVICE_OFFLINE":
         return f"{device_id} apparati OFFLAYN holatiga o'tdi (svet yoki internet uzilgan bo'lishi mumkin)."
     if alert_type == "HIGH_TDS":
-        val_txt = f"{raw_value:.1f} ppm" if isinstance(raw_value, (int, float)) else "80 ppm dan yuqori"
+        val_txt = f"{raw_value:.1f} ppm" if _is_number(raw_value) else "80 ppm dan yuqori"
         return (
             f"Suvdagi tuz va aralashmalar miqdori {val_txt} ga ko'tarildi "
             "(me'yor: 80 ppm gacha). Filtrni tekshiring yoki apparatni qulflang!"
         )
     if alert_type == "SENSOR_FAULT":
-        if isinstance(raw_value, (int, float)):
+        if _is_number(raw_value) and (raw_value < -10.0 or raw_value > 60.0):
             return f"Harorat datchigi noto'g'ri qiymat bermoqda ({raw_value:.1f}°C). Texnik tekshiruv kerak."
-        return "Apparat datchigida nosozlik aniqlandi. Texnik tekshiruv kerak."
+        return "Apparat datchigida nosozlik signali (sensor_error) qayd etildi. Texnik tekshiruv kerak."
     return fallback_message or "Ogohlantirish holati aniqlandi."
 
 
@@ -134,7 +147,7 @@ def format_alert_message(payload: dict[str, Any], topic_device_id: str) -> str:
 
     if alert_type == "DEVICE_OFFLINE":
         value_display = "OFFLAYN"
-    elif isinstance(raw_value, (int, float)):
+    elif _is_number(raw_value):
         value_display = f"{raw_value:.1f}{unit}"
     elif raw_value is not None:
         value_display = f"{raw_value}{unit}"
@@ -144,7 +157,7 @@ def format_alert_message(payload: dict[str, Any], topic_device_id: str) -> str:
     details_uz = _build_uzbek_alert_details(alert_type, device_id, raw_value, fallback_msg)
     time_display = format_tashkent_time(raw_ts)
 
-    return (
+    return _truncate_text(
         f"{emoji} <b>{html.escape(title)}</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"🖥 <b>Apparat:</b> <code>{html.escape(device_id)}</code>\n"
@@ -160,8 +173,8 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
     if not devices:
         return "ℹ️ Hozircha hech qaysi suv apparatidan ma'lumot kelmagan."
 
-    online_count = sum(1 for d in devices if str(d.get("status", "")).upper() == "ONLINE")
-    total_revenue = sum(int(d.get("dailyRevenueUzs") or 0) for d in devices)
+    online_count = sum(1 for d in devices if str(d.get("status") or "").upper() == "ONLINE")
+    total_revenue = sum(int(d.get("dailyRevenueUzs") or 0) for d in devices if _is_number(d.get("dailyRevenueUzs")))
     lines = [
         f"🚰 <b>Suv apparatlari holati</b> ({online_count}/{len(devices)} onlayn)",
         f"💰 <b>Jami tushum:</b> <b>{total_revenue:,} so'm</b>",
@@ -169,7 +182,7 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
     ]
 
     for device in devices:
-        device_id = html.escape(str(device.get("deviceId", "noma'lum")))
+        device_id = html.escape(str(device.get("deviceId") or "noma'lum"))
         location = html.escape(str(device.get("location") or "Toshkent"))
         status = str(device.get("status") or "OFFLINE").upper()
         water_level = device.get("waterLevel")
@@ -181,22 +194,22 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
         status_badge = "🟢 ONLAYN" if status == "ONLINE" else "🔴 OFFLAYN"
         lock_badge = "🔒 QULFLANGAN" if locked else "🔓 OCHIQ"
 
-        if isinstance(water_level, (int, float)):
+        if _is_number(water_level):
             water_warn = " ⚠️" if water_level < 15.0 else ""
             water_str = f"{water_level:.1f}%{water_warn}"
         else:
             water_str = "Yo'q"
 
-        if isinstance(tds, (int, float)):
+        if _is_number(tds):
             tds_warn = " 🚨" if tds > 80.0 else ""
             tds_str = f"{tds:.1f} ppm{tds_warn}"
         else:
             tds_str = "Yo'q"
 
-        temp_str = f"{temperature:.1f}°C" if isinstance(temperature, (int, float)) else "Yo'q"
-        sold_str = f"{liters_sold:.1f} L" if isinstance(liters_sold, (int, float)) else "Yo'q"
+        temp_str = f"{temperature:.1f}°C" if _is_number(temperature) else "Yo'q"
+        sold_str = f"{liters_sold:.1f} L" if _is_number(liters_sold) else "Yo'q"
         revenue = device.get("dailyRevenueUzs")
-        rev_str = f" | 💰 {int(revenue):,} so'm" if isinstance(revenue, (int, float)) else ""
+        rev_str = f" | 💰 {int(revenue):,} so'm" if _is_number(revenue) else ""
         fault_str = " | 🔧 DATCHIK NOSOZ" if device.get("sensorError") else ""
 
         lines.append(
@@ -206,39 +219,50 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
             f"• Harorat: 🌡 {temp_str} | Sotildi: 🚰 {sold_str}{rev_str}"
         )
 
-    return "\n".join(lines)
+    return _truncate_text("\n".join(lines))
 
 
 class BackendClient:
-    """Async HTTP client for communicating with the Spring Boot backend."""
+    """Async HTTP client reusing a single aiohttp.ClientSession for backend calls."""
 
     def __init__(self, base_url: str, timeout_sec: float = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = aiohttp.ClientTimeout(total=timeout_sec)
+        self._session: aiohttp.ClientSession | None = None
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=self.timeout)
+        return self._session
+
+    async def close(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+            self._session = None
 
     async def get_devices(self) -> list[dict[str, Any]]:
         url = f"{self.base_url}/api/devices"
-        async with aiohttp.ClientSession(timeout=self.timeout) as session:
-            async with session.get(url) as resp:
-                if resp.status >= 400:
-                    body = await resp.text()
-                    raise RuntimeError(f"Server xatoligi (HTTP {resp.status}): {body}")
-                data = await resp.json()
-                return data if isinstance(data, list) else []
+        session = await self._get_session()
+        async with session.get(url) as resp:
+            if resp.status >= 400:
+                body = (await resp.text())[:300]
+                raise RuntimeError(f"Server xatoligi (HTTP {resp.status}): {body}")
+            data = await resp.json()
+            return data if isinstance(data, list) else []
 
     async def send_command(self, device_id: str, action: str) -> dict[str, Any]:
         safe_id = quote(device_id, safe="")
         url = f"{self.base_url}/api/devices/{safe_id}/command"
-        async with aiohttp.ClientSession(timeout=self.timeout) as session:
-            async with session.post(url, json={"action": action}) as resp:
-                try:
-                    body = await resp.json()
-                except Exception:
-                    body = {"message": await resp.text()}
-                if resp.status >= 400:
-                    detail = body.get("message") if isinstance(body, dict) else str(body)
-                    raise RuntimeError(f"HTTP {resp.status}: {detail}")
-                return body if isinstance(body, dict) else {"status": "PUBLISHED"}
+        session = await self._get_session()
+        async with session.post(url, json={"action": action}) as resp:
+            try:
+                body = await resp.json()
+            except Exception:
+                body = {"message": (await resp.text())[:300]}
+            if resp.status >= 400:
+                detail = body.get("message") if isinstance(body, dict) else str(body)
+                raise RuntimeError(f"HTTP {resp.status}: {str(detail)[:300]}")
+            return body if isinstance(body, dict) else {"status": "PUBLISHED"}
 
 
 def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
@@ -246,19 +270,20 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
     router = Router()
 
     def _is_authorized(message: Message) -> bool:
+        # Fail-closed when TELEGRAM_ADMIN_CHAT_ID is unset
         if not admin_chat_id:
-            return True
+            return False
         return str(message.chat.id) == str(admin_chat_id)
 
     async def _reject_unauthorized(message: Message) -> None:
         logger.warning(
             "Rejected unauthorized command from chat_id=%s (expected=%s)",
             message.chat.id,
-            admin_chat_id,
+            admin_chat_id or "UNSET",
         )
         await message.answer(
             "⛔ Ruxsat etilmagan foydalanuvchi.\n"
-            f"Boshqarish uchun <code>.env</code> faylida <code>TELEGRAM_ADMIN_CHAT_ID={message.chat.id}</code> qilib sozlang."
+            f"Boshqarish uchun <code>.env</code> faylida <code>TELEGRAM_ADMIN_CHAT_ID={message.chat.id}</code> qilib sozlang va botni qayta ishga tushiring."
         )
 
     @router.message(CommandStart())
@@ -268,7 +293,7 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
         admin_hint = ""
         if not admin_chat_id:
             admin_hint = (
-                "\n\n⚙️ <b>Sozlash:</b> Avtomatik ogohlantirishlarni olish uchun <code>.env</code> fayliga quyidagini qo'shing:\n"
+                "\n\n⚙️ <b>Sozlash:</b> Boshqaruv va ogohlantirishlarni yoqish uchun <code>.env</code> fayliga quyidagini qo'shing:\n"
                 f"<code>TELEGRAM_ADMIN_CHAT_ID={chat_id}</code>"
             )
         await message.answer(
@@ -294,7 +319,7 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
         except Exception as exc:
             logger.error("Failed to fetch fleet status from backend: %s", exc)
             await message.answer(
-                f"❌ Serverdan apparatlar holatini olib bo'lmadi:\n<code>{html.escape(str(exc))}</code>"
+                f"❌ Serverdan apparatlar holatini olib bo'lmadi:\n<code>{html.escape(str(exc)[:300])}</code>"
             )
 
     async def _execute_device_action(
@@ -316,7 +341,14 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
             )
             return
 
-        device_id = args[0].strip()
+        device_id = args[0].strip().lower()
+        if not DEVICE_ID_RE.match(device_id):
+            await message.answer(
+                f"❌ Noto'g'ri apparat ID: <code>{html.escape(device_id)}</code>\n"
+                "Faqat kichik harflar, raqamlar va chiziqcha ishlating (masalan: <code>vending-01</code>)."
+            )
+            return
+
         action_uz = ACTION_LABELS_UZ.get(action, action)
         try:
             resp = await backend.send_command(device_id, action)
@@ -336,7 +368,7 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
             logger.error("Failed to send %s to %s: %s", action, device_id, exc)
             await message.answer(
                 f"❌ <code>{html.escape(device_id)}</code> apparatiga <b>{html.escape(action_uz)}</b> "
-                f"buyrug'ini yuborishda xatolik:\n<code>{html.escape(str(exc))}</code>"
+                f"buyrug'ini yuborishda xatolik:\n<code>{html.escape(str(exc)[:300])}</code>"
             )
 
     @router.message(Command("lock"))
@@ -366,9 +398,9 @@ async def mqtt_alert_listener(
     mqtt_username: str | None = None,
     mqtt_password: str | None = None,
 ) -> None:
-    """Subscribe to `vending/+/alert` and push alerts to Telegram with automatic reconnect."""
+    """Subscribe to `vending/+/alert` and push alerts to Telegram with exponential reconnect backoff."""
     topic_filter = "vending/+/alert"
-    reconnect_interval = 3
+    backoff_sec = 3
 
     while True:
         try:
@@ -387,6 +419,7 @@ async def mqtt_alert_listener(
             ) as client:
                 await client.subscribe(topic_filter, qos=1)
                 logger.info("Subscribed to MQTT alert topic: %s", topic_filter)
+                backoff_sec = 3
 
                 async for message in client.messages:
                     topic_str = str(message.topic)
@@ -430,11 +463,13 @@ async def mqtt_alert_listener(
             logger.info("MQTT alert listener cancelled — shutting down")
             raise
         except aiomqtt.MqttError as exc:
-            logger.warning("MQTT connection error (%s); reconnecting in %ss...", exc, reconnect_interval)
-            await asyncio.sleep(reconnect_interval)
+            logger.warning("MQTT connection error (%s); reconnecting in %ss...", exc, backoff_sec)
+            await asyncio.sleep(backoff_sec)
+            backoff_sec = min(30, backoff_sec * 2)
         except Exception as exc:
-            logger.error("Unexpected MQTT listener error (%s); retrying in %ss...", exc, reconnect_interval)
-            await asyncio.sleep(reconnect_interval)
+            logger.error("Unexpected MQTT listener error (%s); retrying in %ss...", exc, backoff_sec)
+            await asyncio.sleep(backoff_sec)
+            backoff_sec = min(30, backoff_sec * 2)
 
 
 async def run_bot() -> None:
@@ -447,11 +482,21 @@ async def run_bot() -> None:
         return
 
     raw_chat_id = _clean_env("TELEGRAM_ADMIN_CHAT_ID")
-    admin_chat_id: str | None = None if raw_chat_id.lower() in PLACEHOLDER_CHAT_IDS else raw_chat_id
+    admin_chat_id: str | None = None
+    if raw_chat_id.lower() not in PLACEHOLDER_CHAT_IDS:
+        try:
+            int(raw_chat_id)
+            admin_chat_id = raw_chat_id
+        except ValueError:
+            logger.warning(
+                "TELEGRAM_ADMIN_CHAT_ID='%s' is not a valid numeric Telegram chat ID — treating as unset.",
+                raw_chat_id,
+            )
+
     if not admin_chat_id:
         logger.warning(
-            "TELEGRAM_ADMIN_CHAT_ID is not set yet. Bot commands will run, and you can send /start "
-            "to the bot to obtain your Chat ID, then add TELEGRAM_ADMIN_CHAT_ID to .env."
+            "TELEGRAM_ADMIN_CHAT_ID is not set yet. Send /start to the bot to obtain your Chat ID, "
+            "then add TELEGRAM_ADMIN_CHAT_ID to .env and restart telegram-bot."
         )
 
     mqtt_host = _clean_env("MQTT_HOST", "mosquitto")
@@ -478,12 +523,13 @@ async def run_bot() -> None:
 
     try:
         await bot.set_my_commands([
+            BotCommand(command="start", description="Botni boshlash va Chat ID ni ko'rish"),
             BotCommand(command="status", description="Barcha apparatlar holatini ko'rish (suv, TDS, tushum)"),
             BotCommand(command="lock", description="Apparatni qulflash: /lock <apparat_id>"),
             BotCommand(command="unlock", description="Apparat qulfini ochish: /unlock <apparat_id>"),
             BotCommand(command="refill", description="Suv bakini 100% to'ldirish: /refill <apparat_id>"),
             BotCommand(command="reboot", description="Apparatni qayta yuklash: /reboot <apparat_id>"),
-            BotCommand(command="help", description="Yordam va Chat ID ni ko'rish"),
+            BotCommand(command="help", description="Yordam va buyruqlar ro'yxati"),
         ])
     except Exception as exc:
         logger.warning("Could not register Telegram slash commands (check TELEGRAM_BOT_TOKEN): %s", exc)
@@ -514,6 +560,7 @@ async def run_bot() -> None:
             await mqtt_task
         except asyncio.CancelledError:
             pass
+        await backend.close()
         await bot.session.close()
         logger.info("Telegram bot stopped cleanly")
 
