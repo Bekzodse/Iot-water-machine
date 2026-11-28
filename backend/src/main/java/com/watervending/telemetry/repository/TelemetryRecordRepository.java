@@ -9,4 +9,6 @@ import java.util.List;
 public interface TelemetryRecordRepository extends JpaRepository<TelemetryRecord, Long> {
 
     List<TelemetryRecord> findByDeviceIdOrderByTimestampDesc(String deviceId, Pageable pageable);
+
+    long countByDeviceIdAndBufferedTrue(String deviceId);
 }

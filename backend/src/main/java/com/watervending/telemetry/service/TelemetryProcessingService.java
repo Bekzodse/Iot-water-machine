@@ -1,8 +1,10 @@
 package com.watervending.telemetry.service;
 
+import com.watervending.telemetry.config.DeviceCatalog;
 import com.watervending.telemetry.dto.AlertPayload;
 import com.watervending.telemetry.dto.CommandAckDto;
 import com.watervending.telemetry.dto.CommandAckPayload;
+import com.watervending.telemetry.dto.DeviceAnalyticsDto;
 import com.watervending.telemetry.dto.DeviceDto;
 import com.watervending.telemetry.dto.StatusUpdateMessage;
 import com.watervending.telemetry.dto.TelemetryPayload;
@@ -21,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,16 +31,11 @@ public class TelemetryProcessingService {
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryProcessingService.class);
 
-    private static final Map<String, String> DEFAULT_LOCATIONS = Map.of(
-            "vending-01", "University Main Building",
-            "vending-02", "Engineering Faculty Lobby",
-            "vending-03", "Student Dormitory A"
-    );
-
     private final DeviceRepository deviceRepository;
     private final TelemetryRecordRepository telemetryRecordRepository;
     private final CommandLogRepository commandLogRepository;
     private final AlertEvaluationService alertEvaluationService;
+    private final DeviceAnalyticsService deviceAnalyticsService;
     private final SimpMessagingTemplate messagingTemplate;
 
     public TelemetryProcessingService(
@@ -47,12 +43,14 @@ public class TelemetryProcessingService {
             TelemetryRecordRepository telemetryRecordRepository,
             CommandLogRepository commandLogRepository,
             AlertEvaluationService alertEvaluationService,
+            DeviceAnalyticsService deviceAnalyticsService,
             SimpMessagingTemplate messagingTemplate
     ) {
         this.deviceRepository = deviceRepository;
         this.telemetryRecordRepository = telemetryRecordRepository;
         this.commandLogRepository = commandLogRepository;
         this.alertEvaluationService = alertEvaluationService;
+        this.deviceAnalyticsService = deviceAnalyticsService;
         this.messagingTemplate = messagingTemplate;
     }
 
@@ -71,6 +69,9 @@ public class TelemetryProcessingService {
         Device device = deviceRepository.findById(deviceId)
                 .orElseGet(() -> createNewDevice(deviceId, "ONLINE"));
 
+        // Ensure geolocation is populated (telemetry lat/lng overrides preset when provided)
+        applyGeolocation(device, payload.lat(), payload.lng());
+
         // Persist every telemetry record (including chronological buffered replays)
         TelemetryRecord record = new TelemetryRecord(
                 deviceId,
@@ -84,7 +85,7 @@ public class TelemetryProcessingService {
         );
         telemetryRecordRepository.save(record);
 
-        // Update current device snapshot if this reading is newer than (or equal to) lastSeen, or if fresh
+        // Update current device snapshot if this reading is newer than (or equal to) lastSeen, or buffered replay
         boolean shouldUpdateDeviceState = device.getLastSeen() == null
                 || !timestamp.isBefore(device.getLastSeen())
                 || buffered;
@@ -103,7 +104,8 @@ public class TelemetryProcessingService {
             deviceRepository.save(device);
         }
 
-        DeviceDto dto = DeviceDto.from(device, buffered);
+        DeviceAnalyticsDto analytics = deviceAnalyticsService.computeForDevice(device);
+        DeviceDto dto = DeviceDto.from(device, buffered, analytics);
         messagingTemplate.convertAndSend("/topic/telemetry", dto);
 
         if (buffered) {
@@ -130,6 +132,7 @@ public class TelemetryProcessingService {
         String previousStatus = existing.map(Device::getStatus).orElse(null);
 
         Device device = existing.orElseGet(() -> createNewDevice(deviceId, normalizedStatus));
+        applyGeolocation(device, null, null);
         device.setStatus(normalizedStatus);
         device.setLastSeen(now);
         deviceRepository.save(device);
@@ -181,8 +184,29 @@ public class TelemetryProcessingService {
     }
 
     private Device createNewDevice(String deviceId, String initialStatus) {
-        Device device = new Device(deviceId, DEFAULT_LOCATIONS.getOrDefault(deviceId, "Campus Kiosk"));
+        DeviceCatalog.GeoPreset preset = DeviceCatalog.forDevice(deviceId);
+        Device device = new Device(deviceId, preset.location());
+        device.setLatitude(preset.latitude());
+        device.setLongitude(preset.longitude());
         device.setStatus(initialStatus);
         return device;
+    }
+
+    private void applyGeolocation(Device device, Double incomingLat, Double incomingLng) {
+        DeviceCatalog.GeoPreset preset = DeviceCatalog.forDevice(device.getDeviceId());
+        if (incomingLat != null && incomingLng != null) {
+            device.setLatitude(incomingLat);
+            device.setLongitude(incomingLng);
+        } else {
+            if (device.getLatitude() == null) {
+                device.setLatitude(preset.latitude());
+            }
+            if (device.getLongitude() == null) {
+                device.setLongitude(preset.longitude());
+            }
+        }
+        if (device.getLocation() == null || device.getLocation().isBlank()) {
+            device.setLocation(preset.location());
+        }
     }
 }

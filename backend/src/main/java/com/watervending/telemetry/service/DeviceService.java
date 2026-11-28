@@ -1,11 +1,14 @@
 package com.watervending.telemetry.service;
 
+import com.watervending.telemetry.config.DeviceCatalog;
 import com.watervending.telemetry.dto.AlertLogDto;
 import com.watervending.telemetry.dto.CommandAckDto;
 import com.watervending.telemetry.dto.CommandResponse;
+import com.watervending.telemetry.dto.DeviceAnalyticsDto;
 import com.watervending.telemetry.dto.DeviceDto;
 import com.watervending.telemetry.dto.TelemetryRecordDto;
 import com.watervending.telemetry.entity.CommandLog;
+import com.watervending.telemetry.entity.Device;
 import com.watervending.telemetry.entity.TelemetryRecord;
 import com.watervending.telemetry.repository.AlertLogRepository;
 import com.watervending.telemetry.repository.CommandLogRepository;
@@ -40,6 +43,7 @@ public class DeviceService {
     private final TelemetryRecordRepository telemetryRecordRepository;
     private final AlertLogRepository alertLogRepository;
     private final CommandLogRepository commandLogRepository;
+    private final DeviceAnalyticsService deviceAnalyticsService;
     private final MqttGatewayService mqttGatewayService;
 
     public DeviceService(
@@ -47,12 +51,14 @@ public class DeviceService {
             TelemetryRecordRepository telemetryRecordRepository,
             AlertLogRepository alertLogRepository,
             CommandLogRepository commandLogRepository,
+            DeviceAnalyticsService deviceAnalyticsService,
             MqttGatewayService mqttGatewayService
     ) {
         this.deviceRepository = deviceRepository;
         this.telemetryRecordRepository = telemetryRecordRepository;
         this.alertLogRepository = alertLogRepository;
         this.commandLogRepository = commandLogRepository;
+        this.deviceAnalyticsService = deviceAnalyticsService;
         this.mqttGatewayService = mqttGatewayService;
     }
 
@@ -60,8 +66,19 @@ public class DeviceService {
     public List<DeviceDto> listDevices() {
         return deviceRepository.findAllByOrderByDeviceIdAsc()
                 .stream()
-                .map(DeviceDto::from)
+                .map(device -> {
+                    ensureGeoDefaultsInView(device);
+                    DeviceAnalyticsDto analytics = deviceAnalyticsService.computeForDevice(device);
+                    return DeviceDto.from(device, false, analytics);
+                })
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public DeviceAnalyticsDto getDeviceAnalytics(String deviceId) {
+        Device device = deviceRepository.findById(deviceId)
+                .orElseThrow(() -> new DeviceNotFoundException(deviceId));
+        return deviceAnalyticsService.computeForDevice(device);
     }
 
     @Transactional(readOnly = true)
@@ -130,5 +147,17 @@ public class DeviceService {
         }
 
         return new CommandResponse(commandId, trimmedDeviceId, action, CommandLog.STATUS_PENDING, now);
+    }
+
+    private void ensureGeoDefaultsInView(Device device) {
+        if (device.getLatitude() == null || device.getLongitude() == null) {
+            DeviceCatalog.GeoPreset preset = DeviceCatalog.forDevice(device.getDeviceId());
+            if (device.getLatitude() == null) {
+                device.setLatitude(preset.latitude());
+            }
+            if (device.getLongitude() == null) {
+                device.setLongitude(preset.longitude());
+            }
+        }
     }
 }

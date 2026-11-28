@@ -49,6 +49,17 @@ alerts:
   high-tds-reset-threshold: 75.0
   high-tds-cooldown-sec: 60
 
+app:
+  pricing:
+    uzs-per-liter: ${APP_PRICING_UZS_PER_LITER:500}
+    tank-capacity-liters: ${APP_TANK_CAPACITY_LITERS:500.0}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
 logging:
   level:
     com.watervending.telemetry: INFO

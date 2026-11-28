@@ -16,6 +16,22 @@ public record TelemetryPayload(
         @JsonProperty("uptime_sec") Long uptimeSec,
         @JsonProperty("timestamp") Instant timestamp,
         @JsonProperty("sensor_error") Boolean sensorError,
-        @JsonProperty("buffered") Boolean buffered
+        @JsonProperty("buffered") Boolean buffered,
+        @JsonProperty("lat") Double lat,
+        @JsonProperty("lng") Double lng
 ) {
+    public TelemetryPayload(
+            String deviceId,
+            Double waterLevel,
+            Double tds,
+            Double temperature,
+            Double litersSold,
+            Boolean locked,
+            Long uptimeSec,
+            Instant timestamp,
+            Boolean sensorError,
+            Boolean buffered
+    ) {
+        this(deviceId, waterLevel, tds, temperature, litersSold, locked, uptimeSec, timestamp, sensorError, buffered, null, null);
+    }
 }

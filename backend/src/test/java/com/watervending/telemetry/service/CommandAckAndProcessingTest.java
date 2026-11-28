@@ -1,6 +1,7 @@
 package com.watervending.telemetry.service;
 
 import com.watervending.telemetry.config.AlertProperties;
+import com.watervending.telemetry.config.PricingProperties;
 import com.watervending.telemetry.dto.CommandAckDto;
 import com.watervending.telemetry.dto.CommandAckPayload;
 import com.watervending.telemetry.dto.CommandResponse;
@@ -33,11 +34,12 @@ class CommandAckAndProcessingTest {
         CommandLogRepository commandRepo = mock(CommandLogRepository.class);
         MqttGatewayService mqttGateway = mock(MqttGatewayService.class);
         SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        DeviceAnalyticsService analyticsService = new DeviceAnalyticsService(telemetryRepo, new PricingProperties());
 
         when(commandRepo.save(any(CommandLog.class))).thenAnswer(inv -> inv.getArgument(0));
 
         DeviceService deviceService = new DeviceService(
-                deviceRepo, telemetryRepo, alertRepo, commandRepo, mqttGateway
+                deviceRepo, telemetryRepo, alertRepo, commandRepo, analyticsService, mqttGateway
         );
 
         // 1. Dispatch fault injection command -> returns PENDING + UUID commandId
@@ -59,7 +61,7 @@ class CommandAckAndProcessingTest {
 
         AlertEvaluationService alertEval = new AlertEvaluationService(alertRepo, new AlertProperties(), messagingTemplate);
         TelemetryProcessingService processingService = new TelemetryProcessingService(
-                deviceRepo, telemetryRepo, commandRepo, alertEval, messagingTemplate
+                deviceRepo, telemetryRepo, commandRepo, alertEval, analyticsService, messagingTemplate
         );
 
         Instant executedAt = Instant.parse("2026-11-28T10:40:00Z");

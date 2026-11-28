@@ -171,6 +171,8 @@ class WaterVendingSimulator:
         max_buffer_records: int = 200,
         mqtt_username: str | None = None,
         mqtt_password: str | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
     ) -> None:
         self.device_id = device_id
         self.location = location
@@ -178,6 +180,8 @@ class WaterVendingSimulator:
         self.mqtt_port = mqtt_port
         self.mqtt_username = (mqtt_username or "").strip() or None
         self.mqtt_password = mqtt_password if mqtt_password is not None else ""
+        self.latitude = latitude
+        self.longitude = longitude
         self.telemetry_interval_sec = telemetry_interval_sec
         self.keepalive_sec = keepalive_sec
 
@@ -569,7 +573,7 @@ class WaterVendingSimulator:
         """Build the MQTT telemetry JSON payload matching MQTT_CONTRACT.md."""
         with self._state_lock:
             uptime_sec = int(max(0.0, time.monotonic() - self.boot_time))
-            return {
+            payload: dict[str, Any] = {
                 "device_id": self.device_id,
                 "water_level": self.water_level,
                 "tds": self.tds,
@@ -581,6 +585,10 @@ class WaterVendingSimulator:
                 "sensor_error": self.sensor_error,
                 "buffered": buffered,
             }
+            if self.latitude is not None and self.longitude is not None:
+                payload["lat"] = self.latitude
+                payload["lng"] = self.longitude
+            return payload
 
     # ------------------------------------------------------------------
     # MQTT Publishing & Store-and-Forward Flush
@@ -753,6 +761,10 @@ def main() -> None:
     keepalive_sec = _get_int_env("MQTT_KEEPALIVE_SEC", 15, min_val=5)
     max_buffer_records = _get_int_env("MAX_BUFFER_RECORDS", 200, min_val=10)
     buffer_db_path = os.getenv("BUFFER_DB_PATH")
+    raw_lat = os.getenv("DEVICE_LAT")
+    raw_lng = os.getenv("DEVICE_LNG")
+    latitude = float(raw_lat) if raw_lat else None
+    longitude = float(raw_lng) if raw_lng else None
 
     simulator = WaterVendingSimulator(
         device_id=device_id,
@@ -766,6 +778,8 @@ def main() -> None:
         max_buffer_records=max_buffer_records,
         mqtt_username=mqtt_username,
         mqtt_password=mqtt_password,
+        latitude=latitude,
+        longitude=longitude,
     )
 
     def _handle_signal(signum: int, _frame: Any) -> None:

@@ -71,6 +71,7 @@ services:
       MQTT_CLIENT_ID: water-vending-backend
       MQTT_USERNAME: ${MQTT_BACKEND_USERNAME:-backend}
       MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD:-backend_secret}
+      APP_PRICING_UZS_PER_LITER: ${APP_PRICING_UZS_PER_LITER:-500}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
       interval: 10s
@@ -94,7 +95,9 @@ services:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-01
-      LOCATION: "University Main Building"
+      LOCATION: "Chilonzor"
+      DEVICE_LAT: "41.2858"
+      DEVICE_LNG: "69.2036"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: vending-01
@@ -118,7 +121,9 @@ services:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-02
-      LOCATION: "Engineering Faculty Lobby"
+      LOCATION: "Yunusobod"
+      DEVICE_LAT: "41.3672"
+      DEVICE_LNG: "69.2869"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: vending-02
@@ -142,7 +147,9 @@ services:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-03
-      LOCATION: "Student Dormitory A"
+      LOCATION: "Mirzo Ulug'bek / TTPU"
+      DEVICE_LAT: "41.3455"
+      DEVICE_LNG: "69.2070"
       MQTT_HOST: ${MQTT_HOST:-mosquitto}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: vending-03
