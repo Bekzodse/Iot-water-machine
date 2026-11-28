@@ -1,0 +1,7 @@
+[wokwi]
+version = 1
+# Point firmware & elf to your compiled sketch output (Arduino CLI or PlatformIO).
+# Example using Arduino CLI:
+#   arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build sketch.ino
+firmware = "build/sketch.ino.bin"
+elf = "build/sketch.ino.elf"

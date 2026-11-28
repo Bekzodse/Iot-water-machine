@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "author": "Smart Water Vending IoT Team",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-hc-sr04",
+      "id": "ultrasonic",
+      "top": -140,
+      "left": 210,
+      "attrs": {
+        "distance": "60"
+      }
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht",
+      "top": -140,
+      "left": -150,
+      "attrs": {
+        "temperature": "14.2",
+        "humidity": "55"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "tds_pot",
+      "top": 210,
+      "left": -190,
+      "attrs": {
+        "travelLength": "30",
+        "value": "300"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_red",
+      "top": 120,
+      "left": 220,
+      "attrs": {
+        "color": "red",
+        "label": "LOCKED / ALERT"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_red",
+      "top": 180,
+      "left": 185,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_green",
+      "top": 20,
+      "left": 220,
+      "attrs": {
+        "color": "limegreen",
+        "label": "ACTIVE / DISPENSE"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_green",
+      "top": 80,
+      "left": 185,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_dispense",
+      "top": 220,
+      "left": 160,
+      "attrs": {
+        "color": "blue",
+        "label": "Dispense 5L"
+      }
+    }
+  ],
+  "connections": [
+    ["esp:TX0", "$serialMonitor:RX", "", []],
+    ["esp:RX0", "$serialMonitor:TX", "", []],
+
+    ["ultrasonic:VCC", "esp:VIN", "red", ["v0"]],
+    ["ultrasonic:GND", "esp:GND.1", "black", ["v0"]],
+    ["ultrasonic:TRIG", "esp:D5", "orange", ["v0"]],
+    ["ultrasonic:ECHO", "esp:D18", "yellow", ["v0"]],
+
+    ["dht:VCC", "esp:3V3", "red", ["v0"]],
+    ["dht:GND", "esp:GND.1", "black", ["v0"]],
+    ["dht:SDA", "esp:D15", "cyan", ["v0"]],
+
+    ["tds_pot:VCC", "esp:3V3", "red", ["v0"]],
+    ["tds_pot:GND", "esp:GND.2", "black", ["v0"]],
+    ["tds_pot:SIG", "esp:D34", "purple", ["v0"]],
+
+    ["esp:D26", "r_red:1", "red", ["v0"]],
+    ["r_red:2", "led_red:A", "red", ["v0"]],
+    ["led_red:C", "esp:GND.2", "black", ["v0"]],
+
+    ["esp:D25", "r_green:1", "green", ["v0"]],
+    ["r_green:2", "led_green:A", "green", ["v0"]],
+    ["led_green:C", "esp:GND.2", "black", ["v0"]],
+
+    ["btn_dispense:1.l", "esp:D27", "blue", ["v0"]],
+    ["btn_dispense:2.l", "esp:GND.2", "black", ["v0"]]
+  ],
+  "dependencies": {}
+}

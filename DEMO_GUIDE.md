@@ -1,112 +1,133 @@
-# 3-Minute Live Demo Guide — Smart Water Vending Telemetry System
+# Live University Demo Guide — Smart Water Vending Telemetry System
 
-This guide is a step-by-step live presentation script for demonstrating the complete end-to-end IoT pipeline (Virtual Devices -> MQTT Broker -> Spring Boot Backend -> PostgreSQL -> Live Dashboard & Telegram Bot) in **3 minutes**.
+A complete, timed presentation script showcasing every engineering layer of the system:
+**Live Tashkent Map -> Closed-Loop Command ACK -> Fault Injection & Offline Buffer Recovery -> MQTT Security Rejection & LWT -> Hybrid Wokwi ESP32 Hardware -> Swagger/OpenAPI UI**.
 
 ---
 
-## Pre-Demo Checklist (2 Minutes Before Presenting)
+## Pre-Demo Preparation (2 Minutes Before Presenting)
 
-1. **Ensure `.env` has your Telegram credentials** (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_ADMIN_CHAT_ID`).
-2. **Start from a clean state** so `vending-02` starts fresh at **22% water level** (guaranteeing the automatic low-water alert triggers ~20–30 seconds into the demo):
+1. **Verify `.env`** contains `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID`, and the MQTT credentials (`backend_secret`, `bot_secret`, `device_secret`).
+2. **Start clean** so `vending-02` begins at **22% water** and triggers an automatic `LOW_WATER` alert shortly into the demo:
    ```bash
    docker compose down -v
    docker compose up --build -d
-   ```
-3. **Confirm every service is healthy:**
-   ```bash
    docker compose ps
    ```
-   Wait until `water-vending-mosquitto`, `water-vending-postgres`, `water-vending-backend`, and `water-vending-dashboard` all show `(healthy)`.
-4. **Arrange 3 visible windows on screen:**
-   - **Left (Main):** Browser open to [http://localhost:3000](http://localhost:3000)
-   - **Top-Right:** Telegram chat with your bot (or hold phone up / mirror screen)
-   - **Bottom-Right:** Terminal streaming simulator logs:
+   Confirm `water-vending-mosquitto`, `water-vending-postgres`, `water-vending-backend`, and `water-vending-dashboard` are all **`(healthy)`**.
+3. **Prepare 4 windows/tabs:**
+   - **Tab 1:** Dashboard — [http://localhost:3000](http://localhost:3000)
+   - **Tab 2:** Swagger UI — [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
+   - **Side Window 1:** Telegram chat with your bot (`@watermachinevending_bot`)
+   - **Side Window 2:** Terminal streaming simulator logs:
      ```bash
      docker compose logs -f vending-01 vending-02 vending-03
      ```
+   - *(Optional Window 3 for Act 5):* VS Code Wokwi (`firmware-esp32`) or `wokwi.com` running `vending-04`.
 
 ---
 
-## Live Presentation Script (3 Minutes Total)
+## Step-by-Step Live Walkthrough
 
-### 0:00 – 0:45 | Live Telemetry Streaming & Real-Time Analytics
+### Scene 1 — Live Tashkent Map, Predictive Analytics & Revenue
 
-**What to show:**
-1. Point to the **Top KPI Bar** on [http://localhost:3000](http://localhost:3000): **3 Total Machines**, **3 / 3 Online**, rising **Total Liters Sold**, and the green **`Live Stream`** WebSocket indicator in the top-right header.
-2. Highlight the **3 Fleet Cards** (`vending-01` at ~85%, `vending-02` at ~22%, `vending-03` at ~60%) — every 5 seconds, water levels drop proportionally to simulated customer purchases while `liters_sold`, `tds`, and `temperature` update smoothly with **no page reloads**.
-3. **Click the `vending-01` card** to open its **Live Analytics Panel** below the grid. Point out both live-updating Recharts graphs:
-   - **Water Level (%) AreaChart** (with red dashed alert line at `15%`).
-   - **TDS (ppm) LineChart** (with amber dashed alert line at `80 ppm`).
-
-**Talking point:**
-> *"Each vending machine runs as an independent Docker Digital Twin publishing JSON telemetry over MQTT QoS 1 every 5 seconds. Spring Boot persists each reading in PostgreSQL and immediately fans it out over STOMP WebSockets so both the cards and charts animate live without polling."*
-
----
-
-### 0:45 – 1:30 | Automatic Low-Water Alert -> Dashboard & Telegram
-
-**What to show:**
-1. Focus on **`vending-02`** (started at 22% so it reaches the threshold quickly during the demo):
-   - Watch its tank progress bar change from **amber** (`< 35%`) to **red** (`< 15%`).
-2. The moment `vending-02` crosses below `15%`:
-   - A toast pops up and a **`LOW_WATER`** entry appears in the **Live Alert Feed** sidebar on the right.
-   - Simultaneously, **Telegram** chimes with a formatted `💧⚠️ Low Water Level` alert showing `vending-02`, the exact percentage, and UTC timestamp.
-3. Point out that the next 5-second telemetry ticks (13%, 11%, etc.) **do not spam duplicate alerts** thanks to backend deduplication/hysteresis.
-4. *(Optional 10-second bonus):* In Telegram, send **`/status`** to view the fleet summary, then send **`/refill vending-02`** (or click **Refill** on the dashboard). Watch `vending-02` jump back to **100% (blue bar)** and the `LOW_WATER` alert flip from `Active` to **`Resolved`**.
-
-**Talking point:**
-> *"Alert rules live in the backend with hysteresis deduplication: `LOW_WATER` fires once below 15% and only resets once the tank is refilled above 20%. When triggered, the backend saves an `AlertLog` in PostgreSQL, pushes to WebSocket `/topic/alerts`, and publishes to MQTT `vending/vending-02/alert` which our async `aiogram` Telegram bot consumes in real time."*
+1. Open [http://localhost:3000](http://localhost:3000):
+   - Point out the **5 KPI cards**: Total Machines, Online Count, Total Liters Sold, **Total Fleet Revenue (`UZS`)**, and Active Alerts, plus the green **`Live Stream`** STOMP WebSocket badge.
+   - Show the **Live Tashkent Fleet Map** (OpenStreetMap/Leaflet) with color-coded pins:
+     - **Green** (`vending-01` Chilonzor ~85%, `vending-03` Mirzo Ulug'bek ~60%)
+     - **Amber** (`vending-02` Yunusobod ~22% — dropping toward red `< 15%`!)
+2. **Click the `vending-01` marker on the map**:
+   - Popup displays live status, water level, TDS, and UZS revenue, and automatically selects `vending-01` in the **Live Analytics Panel** below.
+   - Show the Recharts **Water Level AreaChart** and **TDS LineChart** updating live every 5 seconds, plus **`Est. Time Left`** and **`Revenue: X,XXX UZS`** on every card.
+3. As **`vending-02`** naturally drops below `15%`:
+   - Its map marker & progress bar turn **red**, a **`LOW_WATER`** alert enters the **Live Alert Feed**, and **Telegram** immediately chimes with `💧⚠️ Low Water Level`.
+   - *(Bonus)* Send `/status` and `/refill vending-02` in Telegram -> watch `vending-02` jump to `100%` (green marker, blue bar, alert marked `Resolved`)!
 
 ---
 
-### 1:30 – 2:15 | Bi-Directional Remote Control (`Lock` & `Remote Reboot`)
+### Scene 2 — Closed-Loop Control & Command ACK
 
-**What to show:**
-Make sure the terminal (`docker compose logs -f vending-01`) is visible next to the browser.
-
-1. Click **`Lock`** on **`vending-01`**:
-   - Observe the green confirmation toast (`Command Sent (LOCK)`).
-   - Point to the terminal log:
-     `Received command on vending/vending-01/command: {"action":"LOCK"}` -> `Device LOCKED — dispensing stopped`.
-   - On the dashboard card, **Lock Status** switches to **`Locked`**, the button flips to **`Unlock`**, and `vending-01`'s water level & liters sold stop changing while temperature/TDS keep reporting.
-2. Click **`Reboot`** on **`vending-01`**:
-   - Terminal logs: `Reboot initiated — publishing OFFLINE and pausing telemetry for 5s`.
-   - Dashboard immediately switches `vending-01` to red **`OFFLINE`** and **disables all remote control buttons**.
-   - Wait 5 seconds: terminal logs `Reboot complete — uptime_sec reset to 0, publishing ONLINE`, and the dashboard card flips back to green pulsing **`ONLINE`** with controls re-enabled.
-
-**Talking point:**
-> *"Commands flow in reverse: Dashboard -> Spring Boot REST API -> MQTT `vending/{id}/command` (QoS 1, non-retained so stale commands never replay) -> target virtual kiosk, which acts on the command immediately."*
+1. Keep the terminal tailing `vending-01` visible alongside the dashboard.
+2. Click **`Lock`** on **`vending-01`**:
+   - Observe the button briefly showing **`Pending ACK...`** (backed by UUID `command_id` saved as `PENDING` in PostgreSQL `command_logs`).
+   - Within milliseconds, the simulator logs `Device LOCKED` + `Published ACK -> vending/vending-01/ack (status=EXECUTED)`.
+   - The backend broadcasts `/topic/acks` -> the card shows an **`Executed`** badge, a confirmation toast appears, **Est. Time Left** changes to **`Paused / Locked`**, and the **Recent Command ACK History** table below the charts shows `LOCK -> EXECUTED`.
+3. Click **`Reboot`** on **`vending-01`**:
+   - Simulator logs `Reboot initiated — publishing OFFLINE and pausing telemetry for 5s`.
+   - Dashboard badge flips to red **`OFFLINE`** (disabling controls), then automatically recovers to green pulsing **`ONLINE`** 5 seconds later with `uptime_sec: 0`.
 
 ---
 
-### 2:15 – 3:00 | Outage Detection & MQTT Last Will and Testament (LWT)
+### Scene 3 — Fault Injection (TDS Spike, Sensor Fault & 20s Offline Buffer Recovery)
 
-**What to show:**
-1. Open a second terminal and stop **`vending-03`**:
+1. Expand the collapsible **`Demo / Fault Injection`** panel for **`vending-01`**.
+2. Click **`Simulate TDS Spike`**:
+   - `Pending ACK...` -> `Executed`.
+   - Over the next 3 telemetry ticks, TDS spikes to `120–150 ppm` on the live Recharts **TDS LineChart** (crossing the `80 ppm` dashed line) -> triggers **`HIGH_TDS`** alert in the Alert Feed & **Telegram**!
+3. Click **`Simulate Sensor Fault`**:
+   - Simulator sends `temperature: -99.0` and `sensor_error: true` for 2 cycles -> triggers **`SENSOR_FAULT`** alert + red `Sensor Fault` badge on the card & red marker on the map -> recovers cleanly on tick 3.
+4. Click **`Simulate 20s Network Drop (Test Offline Buffer)`**:
+   - Watch simulator logs: `Broker disconnected — buffered telemetry locally (1/200 stored ... 4/200 stored)`.
+   - After 20 seconds, `vending-01` reconnects and logs: `Flushing 4 buffered telemetry record(s) in chronological order...`.
+   - On the dashboard, a **`Recovered from Offline Buffer`** toast pops up, buffered recovery badges appear on the card & analytics header, and zero time-series points were lost!
+
+---
+
+### Scene 4 — MQTT Security Rejection Proof & LWT Outage Detection
+
+1. **Prove anonymous connections are blocked** (`allow_anonymous false`):
+   ```bash
+   docker compose exec mosquitto mosquitto_pub -h localhost -p 1883 \
+     -t "vending/vending-01/command" -m '{"action":"LOCK"}'
+   ```
+   Expected output: **`Connection error: Connection Refused: not authorised.`**
+
+2. **Prove per-device ACL isolation** (`vending-01` cannot publish commands to `vending-02`):
+   ```bash
+   docker compose exec mosquitto mosquitto_pub -h localhost -p 1883 \
+     -u vending-01 -P device_secret \
+     -t "vending/vending-02/command" -m '{"action":"LOCK"}'
+   docker compose logs --tail=5 mosquitto
+   ```
+   Mosquitto logs `Denied PUBLISH from ... (vending/vending-02/command)` — `vending-02` remains completely unaffected!
+
+3. **Prove LWT Outage Detection on `vending-03`**:
    ```bash
    docker stop vending-03
+   # (Or use `docker kill vending-03` for an instant hard power-cut LWT demo!)
    ```
-   *(Tip: To demonstrate an ungraceful power failure where no shutdown handler runs and Mosquitto itself fires the LWT packet, you can alternatively run `docker kill vending-03`!)*
-2. Immediately point to three places:
-   - **Dashboard (`vending-03` card):** Status badge switches to red **`OFFLINE`**, Online Count drops to `2 / 3`, and `vending-03`'s control buttons become disabled.
-   - **Live Alert Feed:** A new **`DEVICE_OFFLINE`** alert appears for `vending-03`.
-   - **Telegram:** An immediate **`🔴🔌 Device Offline`** notification arrives for `vending-03`.
-3. Bring the kiosk back online to show self-healing recovery:
-   ```bash
-   docker start vending-03
-   ```
-   - `vending-03` reconnects, publishes retained `ONLINE`, its card turns green pulsing `ONLINE`, and the `DEVICE_OFFLINE` alert automatically marks itself **`Resolved`**.
-
-**Talking point:**
-> *"Every device registers an MQTT Last Will and Testament (`OFFLINE`, retained) before connecting. The moment a machine disconnects or crashes, the broker notifies the backend, which updates the UI and alerts operators on Telegram within seconds — and if we swap these containers for real ESP32 boards speaking the exact same MQTT contract, zero lines of backend or frontend code need to change."*
+   - **`vending-03`** turns red **`OFFLINE`** on the Tashkent map & fleet card, its controls disable, and **`DEVICE_OFFLINE`** fires on the Dashboard & **Telegram**.
+   - Restore it with `docker start vending-03` -> automatically returns `ONLINE` and resolves the alert.
 
 ---
 
-## Quick Q&A Cheat Sheet (For Professor Questions)
+### Scene 5 — Hybrid Wokwi ESP32 (`vending-04`) Live Sensor Interaction
 
-- **Q: How would you connect real ESP32 hardware?**
-  - *A:* Flash ESP32 with `PubSubClient` pointing at Mosquitto port `1883`, register LWT on `vending/{id}/status`, publish the exact same JSON schema to `vending/{id}/telemetry`, and subscribe to `vending/{id}/command` to toggle a solenoid relay. Zero backend/dashboard/bot changes required.
-- **Q: Why use MQTT instead of devices making HTTP POST requests?**
-  - *A:* MQTT provides lightweight binary framing, persistent bi-directional TCP connections (so devices behind NAT/firewalls can receive instant `LOCK`/`REBOOT` push commands), QoS 1 delivery guarantees, retained state, and built-in broker-managed LWT crash detection.
-- **Q: What happens if a machine stays below 15% water for an hour — does Telegram get spammed every 5 seconds?**
-  - *A:* No. `AlertEvaluationService` tracks per-device hysteresis flags (`LOW_WATER` triggers below 15% and resets only above 20%; `HIGH_TDS` triggers above 80 ppm with a 60-second cooldown and resets at `<= 75 ppm`; `DEVICE_OFFLINE` fires strictly on an `ONLINE -> OFFLINE` transition).
+1. Start **`vending-04`** in VS Code Wokwi (`Wokwi: Start Simulator`) or `wokwi.com` (see [`firmware-esp32/README.md`](./firmware-esp32/README.md)).
+2. Point out **`vending-04` (Amir Temur Square)** automatically appearing as a **4th marker** on the Tashkent map and a **4th fleet card** — zero backend or frontend changes needed!
+3. **Interact with physical/virtual hardware sensors in Wokwi:**
+   - **Drag the Slide Potentiometer right (> 55%)** -> TDS climbs above `80 ppm` -> ESP32 **Red LED turns ON** -> `HIGH_TDS` alert arrives on Dashboard & Telegram!
+   - **Drag the HC-SR04 Ultrasonic slider** -> watch `vending-04`'s water level bar move in real time on the dashboard!
+   - **Click the blue Pushbutton** -> Green LED blinks, `liters_sold` increases by `5.0 L`, and **Total Fleet Revenue** increases by `+2,500 UZS`!
+   - **Click `Lock` on `vending-04` from the React Dashboard** -> ESP32 switches **Green LED OFF / Red LED ON** and returns an `EXECUTED` ACK!
+
+---
+
+### Scene 6 — Swagger / OpenAPI Interactive API Docs
+
+1. Switch to **[http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)**.
+2. Show the auto-generated **"Smart Water Vending IoT Telemetry API"** specification.
+3. Expand **`GET /api/devices/{deviceId}/analytics`** -> click **Try it out** -> enter `vending-01` -> **Execute**:
+   - Point out `consumptionRateLitersPerHour`, `estimatedHoursRemaining`, `dailyRevenueUzs`, and `bufferedRecordsCount`.
+4. Expand **`GET /api/devices/{deviceId}/commands`** -> show the persisted UUID `commandId` records with `EXECUTED` timestamps.
+
+---
+
+## Quick Q&A Cheat Sheet
+
+- **Q: How does this prove real hardware readiness without physical sensors on stage?**
+  - *A:* `vending-04` runs genuine Arduino C++ ESP32 firmware (`WiFi.h`, `PubSubClient`, `DHT`, `HC-SR04`, ADC1 potentiometer) authenticating with its own per-device MQTT ACL (`vending-04`). Flashing the exact same `sketch.ino` onto a physical ESP32 board works identically.
+- **Q: How does the depletion forecast handle tank refills?**
+  - *A:* `DeviceAnalyticsService` computes consumption deltas across the last 15 telemetry samples and explicitly skips intervals where `currWaterLevel > prevWaterLevel` (refill jumps), returning `null` if a machine is locked, offline, or has insufficient data.
+- **Q: What happens if a machine loses Wi-Fi for 10 minutes?**
+  - *A:* The device's local SQLite buffer stores up to 200 telemetry points with original UTC timestamps and replays them chronologically with `"buffered": true` on reconnect; the backend persists every point and updates the chart without gaps.

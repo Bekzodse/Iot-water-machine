@@ -40,3 +40,7 @@ dashboard/.vite/
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
+
+# ESP32 / Wokwi compiled firmware artifacts
+firmware-esp32/build/
+firmware-esp32/.pio/
