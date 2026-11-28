@@ -125,6 +125,26 @@ services:
     networks:
       - iot-network
 
+  telegram-bot:
+    build:
+      context: ./telegram-bot
+      dockerfile: Dockerfile
+    container_name: water-vending-telegram-bot
+    restart: on-failure
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
+      MQTT_HOST: ${MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      BACKEND_URL: http://backend:8080
+    networks:
+      - iot-network
+
 volumes:
   mosquitto_data:
   mosquitto_log:
