@@ -39,6 +39,35 @@ services:
     networks:
       - iot-network
 
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: water-vending-backend
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    environment:
+      BACKEND_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-water_vending}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-vending_user}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-vending_pass}
+      MQTT_BROKER_URL: tcp://${MQTT_HOST:-mosquitto}:${MQTT_PORT:-1883}
+      MQTT_CLIENT_ID: water-vending-backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - iot-network
+
   simulator-01:
     build:
       context: ./simulator
