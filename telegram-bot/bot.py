@@ -1,7 +1,7 @@
-"""Smart Water Vending Telemetry System — Telegram Alert & Monitoring Bot.
+"""Smart Water Vending Telemetry System — Telegram Alert & Monitoring Bot (O'zbek tilida).
 
 Async service built with aiogram v3 and aiomqtt:
-- Subscribes to MQTT `vending/+/alert` and forwards real-time emoji alerts to TELEGRAM_ADMIN_CHAT_ID.
+- Subscribes to MQTT `vending/+/alert` and forwards real-time Uzbek emoji alerts to TELEGRAM_ADMIN_CHAT_ID.
 - Exposes admin commands: /status, /lock <device_id>, /unlock <device_id>, /refill <device_id>, /reboot <device_id>.
 """
 
@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -32,6 +33,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("telegram-bot")
 
+TASHKENT_TZ = timezone(timedelta(hours=5))
+
 PLACEHOLDER_TOKENS = {
     "",
     "your_telegram_bot_token_here",
@@ -47,10 +50,24 @@ PLACEHOLDER_CHAT_IDS = {
 }
 
 ALERT_META: dict[str, tuple[str, str, str]] = {
-    "LOW_WATER": ("💧⚠️", "Low Water Level", "%"),
-    "DEVICE_OFFLINE": ("🔴🔌", "Device Offline", ""),
-    "HIGH_TDS": ("🧪🚨", "High TDS Water Quality", " ppm"),
-    "SENSOR_FAULT": ("🔧🚨", "Sensor Fault", "°C"),
+    "LOW_WATER": ("💧⚠️", "Suv darajasi kamayib qoldi!", "%"),
+    "DEVICE_OFFLINE": ("🔴🔌", "Apparat aloqadan uzildi!", ""),
+    "HIGH_TDS": ("🧪🚨", "Suv sifati buzildi (TDS yuqori)!", " ppm"),
+    "SENSOR_FAULT": ("🔧🚨", "Datchik nosozligi aniqlandi!", "°C"),
+}
+
+ACTION_LABELS_UZ: dict[str, str] = {
+    "LOCK": "QULFLASH (LOCK)",
+    "UNLOCK": "QULFNI OCHISH (UNLOCK)",
+    "REFILL": "BAKNI TO'LDIRISH (REFILL)",
+    "REBOOT": "QAYTA YUKLASH (REBOOT)",
+}
+
+STATUS_LABELS_UZ: dict[str, str] = {
+    "PENDING": "KUTILMOQDA",
+    "EXECUTED": "BAJARILDI",
+    "FAILED": "XATOLIK",
+    "PUBLISHED": "YUBORILDI",
 }
 
 
@@ -66,50 +83,94 @@ def _parse_int_env(name: str, default: int) -> int:
         return default
 
 
+def format_tashkent_time(raw_timestamp: str) -> str:
+    """Convert ISO-8601 UTC timestamp to readable Tashkent time (UTC+5)."""
+    if not raw_timestamp or raw_timestamp == "N/A":
+        return "Noma'lum"
+    try:
+        normalized = raw_timestamp.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local_dt = dt.astimezone(TASHKENT_TZ)
+        return local_dt.strftime("%d.%m.%Y %H:%M:%S (Toshkent)")
+    except ValueError:
+        return raw_timestamp
+
+
+def _build_uzbek_alert_details(
+    alert_type: str,
+    device_id: str,
+    raw_value: Any,
+    fallback_message: str,
+) -> str:
+    if alert_type == "LOW_WATER":
+        val_txt = f"{raw_value:.1f}%" if isinstance(raw_value, (int, float)) else "15% dan past"
+        return f"Suv baki {val_txt} ga tushdi (15% chegaradan past). Bakni to'ldirish kerak."
+    if alert_type == "DEVICE_OFFLINE":
+        return f"{device_id} apparati OFFLAYN holatiga o'tdi (svet yoki internet uzilgan bo'lishi mumkin)."
+    if alert_type == "HIGH_TDS":
+        val_txt = f"{raw_value:.1f} ppm" if isinstance(raw_value, (int, float)) else "80 ppm dan yuqori"
+        return (
+            f"Suvdagi tuz va aralashmalar miqdori {val_txt} ga ko'tarildi "
+            "(me'yor: 80 ppm gacha). Filtrni tekshiring yoki apparatni qulflang!"
+        )
+    if alert_type == "SENSOR_FAULT":
+        if isinstance(raw_value, (int, float)):
+            return f"Harorat datchigi noto'g'ri qiymat bermoqda ({raw_value:.1f}°C). Texnik tekshiruv kerak."
+        return "Apparat datchigida nosozlik aniqlandi. Texnik tekshiruv kerak."
+    return fallback_message or "Ogohlantirish holati aniqlandi."
+
+
 def format_alert_message(payload: dict[str, Any], topic_device_id: str) -> str:
-    """Format an incoming MQTT alert JSON payload as an emoji-rich HTML message."""
+    """Format an incoming MQTT alert JSON payload as an emoji-rich Uzbek HTML message."""
     device_id = str(payload.get("device_id") or topic_device_id)
     alert_type = str(payload.get("type") or "UNKNOWN").upper()
-    message_text = str(payload.get("message") or "Alert condition detected.")
+    fallback_msg = str(payload.get("message") or "")
     raw_value = payload.get("value")
-    timestamp = str(payload.get("timestamp") or "N/A")
+    raw_ts = str(payload.get("timestamp") or "N/A")
 
-    emoji, title, unit = ALERT_META.get(alert_type, ("⚠️", alert_type.replace("_", " ").title(), ""))
+    emoji, title, unit = ALERT_META.get(alert_type, ("⚠️", "Tizim ogohlantirishi", ""))
 
     if alert_type == "DEVICE_OFFLINE":
-        value_display = "OFFLINE"
+        value_display = "OFFLAYN"
     elif isinstance(raw_value, (int, float)):
         value_display = f"{raw_value:.1f}{unit}"
     elif raw_value is not None:
         value_display = f"{raw_value}{unit}"
     else:
-        value_display = "N/A"
+        value_display = "Noma'lum"
+
+    details_uz = _build_uzbek_alert_details(alert_type, device_id, raw_value, fallback_msg)
+    time_display = format_tashkent_time(raw_ts)
 
     return (
         f"{emoji} <b>{html.escape(title)}</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"🖥 <b>Device:</b> <code>{html.escape(device_id)}</code>\n"
-        f"🏷 <b>Type:</b> <code>{html.escape(alert_type)}</code>\n"
-        f"📊 <b>Value:</b> <b>{html.escape(value_display)}</b>\n"
-        f"📝 <b>Details:</b> {html.escape(message_text)}\n"
-        f"🕒 <b>Time:</b> <code>{html.escape(timestamp)}</code>"
+        f"🖥 <b>Apparat:</b> <code>{html.escape(device_id)}</code>\n"
+        f"🏷 <b>Turi:</b> <code>{html.escape(alert_type)}</code>\n"
+        f"📊 <b>Ko'rsatkich:</b> <b>{html.escape(value_display)}</b>\n"
+        f"📝 <b>Tafsilot:</b> {html.escape(details_uz)}\n"
+        f"🕒 <b>Vaqt:</b> <code>{html.escape(time_display)}</code>"
     )
 
 
 def format_fleet_status(devices: list[dict[str, Any]]) -> str:
-    """Format GET /api/devices response into a readable Telegram fleet summary."""
+    """Format GET /api/devices response into a readable Uzbek Telegram fleet summary."""
     if not devices:
-        return "ℹ️ No vending machines have reported telemetry yet."
+        return "ℹ️ Hozircha hech qaysi suv apparatidan ma'lumot kelmagan."
 
     online_count = sum(1 for d in devices if str(d.get("status", "")).upper() == "ONLINE")
+    total_revenue = sum(int(d.get("dailyRevenueUzs") or 0) for d in devices)
     lines = [
-        f"🚰 <b>Water Vending Fleet Status</b> ({online_count}/{len(devices)} online)",
+        f"🚰 <b>Suv apparatlari holati</b> ({online_count}/{len(devices)} onlayn)",
+        f"💰 <b>Jami tushum:</b> <b>{total_revenue:,} so'm</b>",
         "━━━━━━━━━━━━━━━━━━",
     ]
 
     for device in devices:
-        device_id = html.escape(str(device.get("deviceId", "unknown")))
-        location = html.escape(str(device.get("location") or "Unknown location"))
+        device_id = html.escape(str(device.get("deviceId", "noma'lum")))
+        location = html.escape(str(device.get("location") or "Toshkent"))
         status = str(device.get("status") or "OFFLINE").upper()
         water_level = device.get("waterLevel")
         tds = device.get("tds")
@@ -117,32 +178,32 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
         liters_sold = device.get("litersSold")
         locked = bool(device.get("locked", False))
 
-        status_badge = "🟢 ONLINE" if status == "ONLINE" else "🔴 OFFLINE"
-        lock_badge = "🔒 LOCKED" if locked else "🔓 UNLOCKED"
+        status_badge = "🟢 ONLAYN" if status == "ONLINE" else "🔴 OFFLAYN"
+        lock_badge = "🔒 QULFLANGAN" if locked else "🔓 OCHIQ"
 
         if isinstance(water_level, (int, float)):
             water_warn = " ⚠️" if water_level < 15.0 else ""
             water_str = f"{water_level:.1f}%{water_warn}"
         else:
-            water_str = "N/A"
+            water_str = "Yo'q"
 
         if isinstance(tds, (int, float)):
             tds_warn = " 🚨" if tds > 80.0 else ""
             tds_str = f"{tds:.1f} ppm{tds_warn}"
         else:
-            tds_str = "N/A"
+            tds_str = "Yo'q"
 
-        temp_str = f"{temperature:.1f}°C" if isinstance(temperature, (int, float)) else "N/A"
-        sold_str = f"{liters_sold:.1f} L" if isinstance(liters_sold, (int, float)) else "N/A"
+        temp_str = f"{temperature:.1f}°C" if isinstance(temperature, (int, float)) else "Yo'q"
+        sold_str = f"{liters_sold:.1f} L" if isinstance(liters_sold, (int, float)) else "Yo'q"
         revenue = device.get("dailyRevenueUzs")
-        rev_str = f" | 💰 {int(revenue):,} UZS" if isinstance(revenue, (int, float)) else ""
-        fault_str = " | 🔧 FAULT" if device.get("sensorError") else ""
+        rev_str = f" | 💰 {int(revenue):,} so'm" if isinstance(revenue, (int, float)) else ""
+        fault_str = " | 🔧 DATCHIK NOSOZ" if device.get("sensorError") else ""
 
         lines.append(
             f"\n<b>{device_id}</b> ({location})\n"
-            f"• Status: {status_badge} | {lock_badge}{fault_str}\n"
-            f"• Water: 💧 <b>{water_str}</b> | TDS: 🧪 <b>{tds_str}</b>\n"
-            f"• Temp: 🌡 {temp_str} | Sold: 🚰 {sold_str}{rev_str}"
+            f"• Holat: {status_badge} | {lock_badge}{fault_str}\n"
+            f"• Suv: 💧 <b>{water_str}</b> | Sifat (TDS): 🧪 <b>{tds_str}</b>\n"
+            f"• Harorat: 🌡 {temp_str} | Sotildi: 🚰 {sold_str}{rev_str}"
         )
 
     return "\n".join(lines)
@@ -161,7 +222,7 @@ class BackendClient:
             async with session.get(url) as resp:
                 if resp.status >= 400:
                     body = await resp.text()
-                    raise RuntimeError(f"Backend returned HTTP {resp.status}: {body}")
+                    raise RuntimeError(f"Server xatoligi (HTTP {resp.status}): {body}")
                 data = await resp.json()
                 return data if isinstance(data, list) else []
 
@@ -181,7 +242,7 @@ class BackendClient:
 
 
 def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
-    """Create aiogram Router with fleet status and remote control commands."""
+    """Create aiogram Router with Uzbek fleet status and remote control commands."""
     router = Router()
 
     def _is_authorized(message: Message) -> bool:
@@ -196,8 +257,8 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
             admin_chat_id,
         )
         await message.answer(
-            "⛔ Unauthorized chat. Configure <code>TELEGRAM_ADMIN_CHAT_ID</code> "
-            f"with your Chat ID (<code>{message.chat.id}</code>) to manage machines."
+            "⛔ Ruxsat etilmagan foydalanuvchi.\n"
+            f"Boshqarish uchun <code>.env</code> faylida <code>TELEGRAM_ADMIN_CHAT_ID={message.chat.id}</code> qilib sozlang."
         )
 
     @router.message(CommandStart())
@@ -207,18 +268,18 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
         admin_hint = ""
         if not admin_chat_id:
             admin_hint = (
-                "\n\n⚙️ <b>Setup Tip:</b> Add this line to your <code>.env</code> file to receive automatic alerts:\n"
+                "\n\n⚙️ <b>Sozlash:</b> Avtomatik ogohlantirishlarni olish uchun <code>.env</code> fayliga quyidagini qo'shing:\n"
                 f"<code>TELEGRAM_ADMIN_CHAT_ID={chat_id}</code>"
             )
         await message.answer(
-            "🚰 <b>Smart Water Vending Telemetry Bot</b>\n"
-            f"Your Chat ID: <code>{chat_id}</code>\n\n"
-            "<b>Available Commands:</b>\n"
-            "• <code>/status</code> — View all machines' water level, TDS, online & lock state\n"
-            "• <code>/lock &lt;device_id&gt;</code> — Lock a vending machine\n"
-            "• <code>/unlock &lt;device_id&gt;</code> — Unlock a vending machine\n"
-            "• <code>/refill &lt;device_id&gt;</code> — Refill tank to 100%\n"
-            "• <code>/reboot &lt;device_id&gt;</code> — Reboot a vending machine"
+            "🚰 <b>Aqlli Suv Apparatlari Nazorat Boti</b>\n"
+            f"Sizning Chat ID: <code>{chat_id}</code>\n\n"
+            "<b>Mavjud buyruqlar:</b>\n"
+            "• <code>/status</code> — Barcha apparatlar holati (suv, TDS, tushum, qulf)\n"
+            "• <code>/lock &lt;apparat_id&gt;</code> — Apparatni qulflash (masalan: <code>/lock vending-01</code>)\n"
+            "• <code>/unlock &lt;apparat_id&gt;</code> — Apparat qulfini ochish\n"
+            "• <code>/refill &lt;apparat_id&gt;</code> — Suv bakini 100% ga to'ldirish\n"
+            "• <code>/reboot &lt;apparat_id&gt;</code> — Apparatni masofadan qayta yuklash"
             f"{admin_hint}"
         )
 
@@ -232,7 +293,9 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
             await message.answer(format_fleet_status(devices))
         except Exception as exc:
             logger.error("Failed to fetch fleet status from backend: %s", exc)
-            await message.answer(f"❌ Could not fetch fleet status from backend:\n<code>{html.escape(str(exc))}</code>")
+            await message.answer(
+                f"❌ Serverdan apparatlar holatini olib bo'lmadi:\n<code>{html.escape(str(exc))}</code>"
+            )
 
     async def _execute_device_action(
         message: Message,
@@ -248,24 +311,32 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
         if not args:
             cmd_name = action.lower()
             await message.answer(
-                f"ℹ️ Usage: <code>/{cmd_name} &lt;device_id&gt;</code>\n"
-                f"Example: <code>/{cmd_name} vending-01</code>"
+                f"ℹ️ Foydalanish: <code>/{cmd_name} &lt;apparat_id&gt;</code>\n"
+                f"Misol: <code>/{cmd_name} vending-01</code>"
             )
             return
 
         device_id = args[0].strip()
+        action_uz = ACTION_LABELS_UZ.get(action, action)
         try:
             resp = await backend.send_command(device_id, action)
             cmd_id = str(resp.get("commandId") or "")[:8]
-            cmd_suffix = f" (ID: <code>{html.escape(cmd_id)}</code>, status: <b>{html.escape(str(resp.get('status', 'PENDING')))}</b>)" if cmd_id else ""
+            raw_status = str(resp.get("status") or "PENDING").upper()
+            status_uz = STATUS_LABELS_UZ.get(raw_status, raw_status)
+            cmd_suffix = (
+                f"\n🆔 Buyruq ID: <code>{html.escape(cmd_id)}</code> • Holat: <b>{html.escape(status_uz)}</b>"
+                if cmd_id
+                else ""
+            )
             await message.answer(
-                f"{success_emoji} Dispatched <b>{action}</b> command to <code>{html.escape(device_id)}</code>{cmd_suffix}."
+                f"{success_emoji} <code>{html.escape(device_id)}</code> apparatiga "
+                f"<b>{html.escape(action_uz)}</b> buyrug'i yuborildi.{cmd_suffix}"
             )
         except Exception as exc:
             logger.error("Failed to send %s to %s: %s", action, device_id, exc)
             await message.answer(
-                f"❌ Failed to send <b>{action}</b> to <code>{html.escape(device_id)}</code>:\n"
-                f"<code>{html.escape(str(exc))}</code>"
+                f"❌ <code>{html.escape(device_id)}</code> apparatiga <b>{html.escape(action_uz)}</b> "
+                f"buyrug'ini yuborishda xatolik:\n<code>{html.escape(str(exc))}</code>"
             )
 
     @router.message(Command("lock"))
@@ -320,7 +391,7 @@ async def mqtt_alert_listener(
                 async for message in client.messages:
                     topic_str = str(message.topic)
                     parts = topic_str.split("/")
-                    topic_device_id = parts[1] if len(parts) == 3 else "unknown"
+                    topic_device_id = parts[1] if len(parts) == 3 else "noma'lum"
 
                     raw_body = message.payload.decode("utf-8", errors="replace") if isinstance(
                         message.payload, (bytes, bytearray)
@@ -400,18 +471,19 @@ async def run_bot() -> None:
             "Check your BotFather token in .env and restart the telegram-bot container."
         )
         return
+
     dp = Dispatcher()
     backend = BackendClient(backend_url)
     dp.include_router(build_router(backend, admin_chat_id))
 
     try:
         await bot.set_my_commands([
-            BotCommand(command="status", description="Show water level, TDS, status & lock state for all kiosks"),
-            BotCommand(command="lock", description="Lock a kiosk: /lock <device_id>"),
-            BotCommand(command="unlock", description="Unlock a kiosk: /unlock <device_id>"),
-            BotCommand(command="refill", description="Refill a kiosk tank: /refill <device_id>"),
-            BotCommand(command="reboot", description="Reboot a kiosk: /reboot <device_id>"),
-            BotCommand(command="help", description="Show help and your Chat ID"),
+            BotCommand(command="status", description="Barcha apparatlar holatini ko'rish (suv, TDS, tushum)"),
+            BotCommand(command="lock", description="Apparatni qulflash: /lock <apparat_id>"),
+            BotCommand(command="unlock", description="Apparat qulfini ochish: /unlock <apparat_id>"),
+            BotCommand(command="refill", description="Suv bakini 100% to'ldirish: /refill <apparat_id>"),
+            BotCommand(command="reboot", description="Apparatni qayta yuklash: /reboot <apparat_id>"),
+            BotCommand(command="help", description="Yordam va Chat ID ni ko'rish"),
         ])
     except Exception as exc:
         logger.warning("Could not register Telegram slash commands (check TELEGRAM_BOT_TOKEN): %s", exc)
