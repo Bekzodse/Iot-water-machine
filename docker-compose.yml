@@ -145,6 +145,20 @@ services:
     networks:
       - iot-network
 
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: water-vending-dashboard
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${DASHBOARD_PORT:-3000}:80"
+    networks:
+      - iot-network
+
 volumes:
   mosquitto_data:
   mosquitto_log:

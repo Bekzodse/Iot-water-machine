@@ -1,0 +1,245 @@
+import React from 'react';
+import {
+  MapPin,
+  Lock,
+  Unlock,
+  RotateCw,
+  Droplets,
+  Thermometer,
+  FlaskConical,
+  Gauge,
+  Loader2,
+} from 'lucide-react';
+
+function getWaterBarStyle(level) {
+  if (level < 15) {
+    return {
+      bar: 'bg-rose-500',
+      text: 'text-rose-600 dark:text-rose-400',
+      badge: 'Critical',
+    };
+  }
+  if (level < 35) {
+    return {
+      bar: 'bg-amber-400',
+      text: 'text-amber-600 dark:text-amber-400',
+      badge: 'Low',
+    };
+  }
+  return {
+    bar: 'bg-sky-500',
+    text: 'text-sky-600 dark:text-sky-400',
+    badge: 'Healthy',
+  };
+}
+
+export default function MachineCard({
+  device,
+  selected,
+  busyAction,
+  onSelect,
+  onCommand,
+}) {
+  const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
+  const isLocked = Boolean(device.locked);
+  const waterLevel = typeof device.waterLevel === 'number' ? device.waterLevel : 0;
+  const tds = typeof device.tds === 'number' ? device.tds : null;
+  const temperature = typeof device.temperature === 'number' ? device.temperature : null;
+  const litersSold = typeof device.litersSold === 'number' ? device.litersSold : 0;
+  const waterStyle = getWaterBarStyle(waterLevel);
+  const estimatedLiters = Math.round((waterLevel / 100) * 500);
+  const controlsDisabled = !isOnline || Boolean(busyAction);
+
+  const handleActionClick = (event, action) => {
+    event.stopPropagation();
+    onCommand(device.deviceId, action);
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(device.deviceId)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(device.deviceId);
+        }
+      }}
+      className={`group rounded-2xl border p-5 transition-all cursor-pointer select-none ${
+        selected
+          ? 'border-sky-500 bg-white dark:bg-slate-900 shadow-lg shadow-sky-500/10 ring-2 ring-sky-500/30'
+          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/75 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm'
+      }`}
+    >
+      {/* Header: Device ID, Location, Status Badge */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
+              {device.deviceId}
+            </h3>
+            {selected && (
+              <span className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-400">
+                Inspecting
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+            <MapPin className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{device.location || 'Campus Kiosk'}</span>
+          </p>
+        </div>
+
+        {/* Live ONLINE / OFFLINE Badge */}
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shrink-0 ${
+            isOnline
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-500/30'
+              : 'bg-rose-500/15 text-rose-700 dark:text-rose-400 ring-1 ring-rose-500/30'
+          }`}
+        >
+          <span className="relative flex h-2 w-2">
+            {isOnline && (
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            )}
+            <span
+              className={`relative inline-flex h-2 w-2 rounded-full ${
+                isOnline ? 'bg-emerald-500' : 'bg-rose-500'
+              }`}
+            />
+          </span>
+          {isOnline ? 'ONLINE' : 'OFFLINE'}
+        </span>
+      </div>
+
+      {/* Visual Water Level Progress Bar */}
+      <div className="mt-4">
+        <div className="flex items-baseline justify-between text-xs mb-1.5">
+          <span className="font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+            <Droplets className="h-3.5 w-3.5 text-sky-500" />
+            Tank Level
+          </span>
+          <span className={`font-bold tabular-nums ${waterStyle.text}`}>
+            {waterLevel.toFixed(1)}%{' '}
+            <span className="font-normal text-slate-400 dark:text-slate-500">
+              (~{estimatedLiters}L)
+            </span>
+          </span>
+        </div>
+        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ease-out ${waterStyle.bar}`}
+            style={{ width: `${Math.max(0, Math.min(100, waterLevel))}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Live Metrics Grid */}
+      <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+          <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+            <FlaskConical className="h-3.5 w-3.5" />
+            TDS
+          </span>
+          <p
+            className={`mt-0.5 text-sm font-semibold tabular-nums ${
+              tds !== null && tds > 80
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {tds !== null ? `${tds.toFixed(1)} ppm` : '—'}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+          <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+            <Thermometer className="h-3.5 w-3.5" />
+            Temperature
+          </span>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {temperature !== null ? `${temperature.toFixed(1)} °C` : '—'}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+          <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+            <Gauge className="h-3.5 w-3.5" />
+            Total Sold
+          </span>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {litersSold.toFixed(1)} L
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+          <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+            {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            Lock Status
+          </span>
+          <p
+            className={`mt-0.5 text-sm font-semibold ${
+              isLocked
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {isLocked ? 'Locked' : 'Unlocked'}
+          </p>
+        </div>
+      </div>
+
+      {/* Remote Control Actions */}
+      <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          disabled={controlsDisabled}
+          onClick={(e) => handleActionClick(e, isLocked ? 'UNLOCK' : 'LOCK')}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+            isLocked
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
+              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+          }`}
+        >
+          {busyAction === 'LOCK' || busyAction === 'UNLOCK' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : isLocked ? (
+            <Unlock className="h-3.5 w-3.5" />
+          ) : (
+            <Lock className="h-3.5 w-3.5" />
+          )}
+          {isLocked ? 'Unlock' : 'Lock'}
+        </button>
+
+        <button
+          type="button"
+          disabled={controlsDisabled}
+          onClick={(e) => handleActionClick(e, 'REBOOT')}
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {busyAction === 'REBOOT' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RotateCw className="h-3.5 w-3.5" />
+          )}
+          Reboot
+        </button>
+
+        <button
+          type="button"
+          disabled={controlsDisabled}
+          onClick={(e) => handleActionClick(e, 'REFILL')}
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {busyAction === 'REFILL' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Droplets className="h-3.5 w-3.5" />
+          )}
+          Refill
+        </button>
+      </div>
+    </div>
+  );
+}
