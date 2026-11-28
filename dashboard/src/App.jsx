@@ -43,6 +43,7 @@ export default function App() {
 
   const toastSeqRef = useRef(0);
   const bufferedToastBatchRef = useRef({});
+  const ackedCommandIdsRef = useRef(new Set());
 
   // Sync dark/light class on <html>
   useEffect(() => {
@@ -167,7 +168,7 @@ export default function App() {
 
       setSelectedDeviceId((prev) => prev || deviceUpdate.deviceId);
 
-      // Append point to rolling 30-point chart history
+      // Append point to rolling 30-point chart history in strict chronological order
       setTelemetryByDevice((prev) => {
         const existing = prev[deviceUpdate.deviceId] || [];
         const point = {
@@ -180,9 +181,12 @@ export default function App() {
           sensorError: Boolean(deviceUpdate.sensorError),
           timestamp: deviceUpdate.lastSeen || new Date().toISOString(),
         };
+        const merged = [...existing, point].sort(
+          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+        );
         return {
           ...prev,
-          [deviceUpdate.deviceId]: [...existing, point].slice(-MAX_HISTORY_POINTS),
+          [deviceUpdate.deviceId]: merged.slice(-MAX_HISTORY_POINTS),
         };
       });
 
@@ -276,6 +280,10 @@ export default function App() {
       if (!ackMsg?.deviceId) return;
       const { deviceId, commandId, action, status, message } = ackMsg;
 
+      if (commandId) {
+        ackedCommandIdsRef.current.add(commandId);
+      }
+
       // Clear matching Pending ACK spinner on the device
       setPendingCommands((prev) => {
         const current = prev[deviceId];
@@ -340,6 +348,17 @@ export default function App() {
         const resp = await sendDeviceCommand(deviceId, action);
         const cmdId = resp.commandId;
 
+        // Guard against fast ACKs arriving over WebSocket before HTTP POST resolves
+        if (cmdId && ackedCommandIdsRef.current.has(cmdId)) {
+          setPendingCommands((prev) => {
+            if (prev[deviceId]?.action !== action) return prev;
+            const next = { ...prev };
+            delete next[deviceId];
+            return next;
+          });
+          return;
+        }
+
         setPendingCommands((prev) => ({
           ...prev,
           [deviceId]: { commandId: cmdId, action },
@@ -348,6 +367,9 @@ export default function App() {
         // Immediately record PENDING command in device command history
         setCommandsByDevice((prev) => {
           const list = prev[deviceId] || [];
+          if (list.some((c) => c.commandId === cmdId && c.status !== 'PENDING')) {
+            return prev;
+          }
           const pendingEntry = {
             commandId: cmdId,
             deviceId,

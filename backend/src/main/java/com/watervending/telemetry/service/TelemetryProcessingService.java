@@ -85,8 +85,9 @@ public class TelemetryProcessingService {
         );
         telemetryRecordRepository.save(record);
 
-        // Update current device snapshot if this reading is newer than (or equal to) lastSeen, or buffered replay
-        boolean shouldUpdateDeviceState = device.getLastSeen() == null
+        // Update current device snapshot unless an even newer live telemetry packet already updated it
+        boolean shouldUpdateDeviceState = device.getWaterLevel() == null
+                || device.getLastSeen() == null
                 || !timestamp.isBefore(device.getLastSeen())
                 || buffered;
         if (shouldUpdateDeviceState) {
@@ -100,12 +101,35 @@ public class TelemetryProcessingService {
             device.setLocked(Boolean.TRUE.equals(payload.locked()));
             device.setSensorError(sensorError);
             device.setUptimeSec(payload.uptimeSec());
-            device.setLastSeen(timestamp);
+            // Keep historical timestamp for chronological buffered chart points, never regress live lastSeen
+            if (!buffered || device.getLastSeen() == null || timestamp.isAfter(device.getLastSeen())) {
+                device.setLastSeen(timestamp);
+            }
             deviceRepository.save(device);
         }
 
         DeviceAnalyticsDto analytics = deviceAnalyticsService.computeForDevice(device);
-        DeviceDto dto = DeviceDto.from(device, buffered, analytics);
+        // Broadcast exact record timestamp on buffered replays so charts plot historical time accurately
+        DeviceDto dto = new DeviceDto(
+                device.getDeviceId(),
+                device.getLocation(),
+                device.getLatitude(),
+                device.getLongitude(),
+                device.getStatus(),
+                buffered ? payload.waterLevel() : device.getWaterLevel(),
+                buffered ? payload.tds() : device.getTds(),
+                buffered ? payload.temperature() : device.getTemperature(),
+                buffered ? payload.litersSold() : device.getLitersSold(),
+                device.getLocked(),
+                buffered ? sensorError : Boolean.TRUE.equals(device.getSensorError()),
+                buffered,
+                device.getUptimeSec(),
+                buffered ? timestamp : device.getLastSeen(),
+                analytics.consumptionRateLitersPerHour(),
+                analytics.estimatedHoursRemaining(),
+                analytics.dailyRevenueUzs(),
+                analytics.bufferedRecordsCount()
+        );
         messagingTemplate.convertAndSend("/topic/telemetry", dto);
 
         if (buffered) {

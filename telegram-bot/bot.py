@@ -14,12 +14,14 @@ import logging
 import os
 import sys
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 import aiomqtt
 from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramUnauthorizedError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BotCommand, Message
 from aiogram.utils.token import TokenValidationError
@@ -48,6 +50,7 @@ ALERT_META: dict[str, tuple[str, str, str]] = {
     "LOW_WATER": ("💧⚠️", "Low Water Level", "%"),
     "DEVICE_OFFLINE": ("🔴🔌", "Device Offline", ""),
     "HIGH_TDS": ("🧪🚨", "High TDS Water Quality", " ppm"),
+    "SENSOR_FAULT": ("🔧🚨", "Sensor Fault", "°C"),
 }
 
 
@@ -131,12 +134,15 @@ def format_fleet_status(devices: list[dict[str, Any]]) -> str:
 
         temp_str = f"{temperature:.1f}°C" if isinstance(temperature, (int, float)) else "N/A"
         sold_str = f"{liters_sold:.1f} L" if isinstance(liters_sold, (int, float)) else "N/A"
+        revenue = device.get("dailyRevenueUzs")
+        rev_str = f" | 💰 {int(revenue):,} UZS" if isinstance(revenue, (int, float)) else ""
+        fault_str = " | 🔧 FAULT" if device.get("sensorError") else ""
 
         lines.append(
             f"\n<b>{device_id}</b> ({location})\n"
-            f"• Status: {status_badge} | {lock_badge}\n"
+            f"• Status: {status_badge} | {lock_badge}{fault_str}\n"
             f"• Water: 💧 <b>{water_str}</b> | TDS: 🧪 <b>{tds_str}</b>\n"
-            f"• Temp: 🌡 {temp_str} | Sold: 🚰 {sold_str}"
+            f"• Temp: 🌡 {temp_str} | Sold: 🚰 {sold_str}{rev_str}"
         )
 
     return "\n".join(lines)
@@ -160,7 +166,8 @@ class BackendClient:
                 return data if isinstance(data, list) else []
 
     async def send_command(self, device_id: str, action: str) -> dict[str, Any]:
-        url = f"{self.base_url}/api/devices/{device_id}/command"
+        safe_id = quote(device_id, safe="")
+        url = f"{self.base_url}/api/devices/{safe_id}/command"
         async with aiohttp.ClientSession(timeout=self.timeout) as session:
             async with session.post(url, json={"action": action}) as resp:
                 try:
@@ -248,9 +255,11 @@ def build_router(backend: BackendClient, admin_chat_id: str | None) -> Router:
 
         device_id = args[0].strip()
         try:
-            await backend.send_command(device_id, action)
+            resp = await backend.send_command(device_id, action)
+            cmd_id = str(resp.get("commandId") or "")[:8]
+            cmd_suffix = f" (ID: <code>{html.escape(cmd_id)}</code>, status: <b>{html.escape(str(resp.get('status', 'PENDING')))}</b>)" if cmd_id else ""
             await message.answer(
-                f"{success_emoji} Sent <b>{action}</b> command to <code>{html.escape(device_id)}</code>."
+                f"{success_emoji} Dispatched <b>{action}</b> command to <code>{html.escape(device_id)}</code>{cmd_suffix}."
             )
         except Exception as exc:
             logger.error("Failed to send %s to %s: %s", action, device_id, exc)
@@ -422,6 +431,11 @@ async def run_bot() -> None:
 
     try:
         await dp.start_polling(bot, handle_signals=True)
+    except TelegramUnauthorizedError:
+        logger.warning(
+            "Telegram rejected TELEGRAM_BOT_TOKEN (401 Unauthorized). "
+            "Verify or regenerate your BotFather token in .env and restart telegram-bot."
+        )
     finally:
         mqtt_task.cancel()
         try:

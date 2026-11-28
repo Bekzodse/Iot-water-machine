@@ -36,11 +36,18 @@ function resolveMarkerSeverity(device) {
   };
 }
 
-function buildCustomMarkerIcon(severity, selected) {
+const ICON_CACHE = {};
+
+function getCustomMarkerIcon(severity, selected) {
+  const cacheKey = `${severity.key}-${selected ? 'sel' : 'def'}`;
+  if (ICON_CACHE[cacheKey]) {
+    return ICON_CACHE[cacheKey];
+  }
+
   const size = selected ? 26 : 20;
   const halo = selected ? `0 0 0 6px ${severity.ring}, 0 0 0 2px #0ea5e9` : `0 0 0 5px ${severity.ring}`;
 
-  return L.divIcon({
+  const icon = L.divIcon({
     className: 'custom-iot-marker',
     html: `<div style="
       width:${size}px;
@@ -55,6 +62,9 @@ function buildCustomMarkerIcon(severity, selected) {
     iconAnchor: [size / 2, size / 2],
     popupAnchor: [0, -size / 2 - 4],
   });
+
+  ICON_CACHE[cacheKey] = icon;
+  return icon;
 }
 
 export default function FleetMap({ devices, selectedDeviceId, onSelect }) {
@@ -112,7 +122,7 @@ export default function FleetMap({ devices, selectedDeviceId, onSelect }) {
           {mappableDevices.map((device) => {
             const severity = resolveMarkerSeverity(device);
             const isSelected = device.deviceId === selectedDeviceId;
-            const icon = buildCustomMarkerIcon(severity, isSelected);
+            const icon = getCustomMarkerIcon(severity, isSelected);
             const isOnline = (device.status || '').toUpperCase() === 'ONLINE';
             const water = typeof device.waterLevel === 'number' ? `${device.waterLevel.toFixed(1)}%` : '—';
             const tds = typeof device.tds === 'number' ? `${device.tds.toFixed(1)} ppm` : '—';

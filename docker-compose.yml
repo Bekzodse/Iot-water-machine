@@ -15,7 +15,7 @@ services:
       MQTT_EXTRA_DEVICES: ${MQTT_EXTRA_DEVICES:-}
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./mosquitto/config/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/config/acl:/mosquitto/config/acl.src:ro
       - ./mosquitto/docker-entrypoint.sh:/docker-entrypoint-init.sh:ro
       - mosquitto_data:/mosquitto/data
       - mosquitto_log:/mosquitto/log

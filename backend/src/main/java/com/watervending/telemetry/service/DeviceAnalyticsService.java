@@ -70,8 +70,8 @@ public class DeviceAnalyticsService {
             }
 
             double dropPct = prevLevel - currLevel;
-            // Ignore refill jumps where tank water level increased
-            if (dropPct < 0.0) {
+            // Ignore refill jumps where tank water level increased, and empty-tank idle intervals
+            if (dropPct < 0.0 || (prevLevel <= 0.0 && currLevel <= 0.0)) {
                 continue;
             }
 

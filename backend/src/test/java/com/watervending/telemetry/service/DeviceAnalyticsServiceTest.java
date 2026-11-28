@@ -94,4 +94,34 @@ class DeviceAnalyticsServiceTest {
         DeviceAnalyticsDto offlineResult = analyticsService.computeForDevice(lockedDevice);
         assertThat(offlineResult.estimatedHoursRemaining()).isNull();
     }
+
+    @Test
+    void handlesEmptyHistorySingleSampleAndRefillOnlyWithoutErrors() {
+        Device device = new Device("vending-03", "Mirzo Ulug'bek / TTPU");
+        device.setStatus("ONLINE");
+        device.setLocked(false);
+        device.setWaterLevel(100.0);
+        device.setLitersSold(0.0);
+
+        when(telemetryRepo.countByDeviceIdAndBufferedTrue("vending-03")).thenReturn(0L);
+
+        // 1. Empty telemetry history
+        when(telemetryRepo.findByDeviceIdOrderByTimestampDesc(eq("vending-03"), any(Pageable.class)))
+                .thenReturn(List.of());
+        DeviceAnalyticsDto emptyRes = analyticsService.computeForDevice(device);
+        assertThat(emptyRes.estimatedHoursRemaining()).isNull();
+        assertThat(emptyRes.consumptionRateLitersPerHour()).isNull();
+        assertThat(emptyRes.dailyRevenueUzs()).isEqualTo(0L);
+
+        // 2. Only a refill jump (10% -> 100%)
+        Instant t0 = Instant.parse("2026-11-28T09:00:00Z");
+        when(telemetryRepo.findByDeviceIdOrderByTimestampDesc(eq("vending-03"), any(Pageable.class)))
+                .thenReturn(List.of(
+                        new TelemetryRecord("vending-03", 100.0, 40.0, 14.0, 50.0, t0.plusSeconds(30)),
+                        new TelemetryRecord("vending-03", 10.0, 40.0, 14.0, 50.0, t0)
+                ));
+        DeviceAnalyticsDto refillOnly = analyticsService.computeForDevice(device);
+        assertThat(refillOnly.estimatedHoursRemaining()).isNull();
+        assertThat(refillOnly.consumptionRatePctPerHour()).isNull();
+    }
 }

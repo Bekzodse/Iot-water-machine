@@ -45,6 +45,16 @@ def _get_float_env(name: str, default: float, min_val: float | None = None, max_
     return value
 
 
+def _get_optional_float_env(name: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return float(raw.strip())
+    except ValueError:
+        return None
+
+
 def _get_int_env(name: str, default: int, min_val: int = 1) -> int:
     raw = os.getenv(name)
     try:
@@ -211,6 +221,7 @@ class WaterVendingSimulator:
         self.boot_time: float = time.monotonic()
         self.rebooting: bool = False
         self.network_dropped: bool = False
+        self._flush_pending: bool = False
 
         # Fault-injection counters
         self.tds_spike_cycles_remaining: int = 0
@@ -260,6 +271,12 @@ class WaterVendingSimulator:
                 self.mqtt_port,
                 self.location,
             )
+            # Guard against live telemetry overtaking buffered replays on reconnect
+            has_buffered = self.buffer.count() > 0
+            if has_buffered:
+                with self._state_lock:
+                    self._flush_pending = True
+
             self._connected_event.set()
 
             client.subscribe(self.command_topic, qos=1)
@@ -272,7 +289,7 @@ class WaterVendingSimulator:
                 self._publish_status("ONLINE")
 
             # Flush any buffered offline telemetry in chronological order before live streaming resumes
-            if self.buffer.count() > 0:
+            if has_buffered:
                 threading.Thread(
                     target=self.flush_buffer,
                     name=f"flush-{self.device_id}",
@@ -601,47 +618,61 @@ class WaterVendingSimulator:
     def flush_buffer(self) -> int:
         """Flush locally buffered telemetry payloads in chronological order with buffered=True."""
         flushed = 0
-        with self._publish_lock:
-            records = self.buffer.fetch_all()
-            if not records:
-                return 0
+        try:
+            with self._publish_lock:
+                while True:
+                    records = self.buffer.fetch_all()
+                    if not records:
+                        break
 
-            self.logger.info(
-                "Flushing %d buffered telemetry record(s) in chronological order...",
-                len(records),
-            )
-            for row_id, payload in records:
-                if not self._connected_event.is_set() or self._shutdown_event.is_set():
-                    self.logger.warning(
-                        "Connection interrupted during buffer flush (%d/%d flushed)",
-                        flushed,
+                    self.logger.info(
+                        "Flushing %d buffered telemetry record(s) in chronological order...",
                         len(records),
                     )
-                    break
+                    interrupted = False
+                    for row_id, payload in records:
+                        if not self._connected_event.is_set() or self._shutdown_event.is_set():
+                            self.logger.warning(
+                                "Connection interrupted during buffer flush (%d flushed so far)",
+                                flushed,
+                            )
+                            interrupted = True
+                            break
 
-                payload["buffered"] = True
-                info = self.client.publish(
-                    self.telemetry_topic,
-                    payload=json.dumps(payload),
-                    qos=1,
-                    retain=False,
-                )
-                if info.rc == mqtt.MQTT_ERR_SUCCESS:
-                    self.buffer.delete(row_id)
-                    flushed += 1
-                    self.logger.info(
-                        "Flushed buffered telemetry [%s] -> water=%.2f%% tds=%.2fppm temp=%.2fC",
-                        payload.get("timestamp"),
-                        payload.get("water_level", 0.0),
-                        payload.get("tds", 0.0),
-                        payload.get("temperature", 0.0),
-                    )
-                else:
-                    self.logger.warning("Failed to flush buffered row %d (rc=%s)", row_id, info.rc)
-                    break
+                        payload["buffered"] = True
+                        info = self.client.publish(
+                            self.telemetry_topic,
+                            payload=json.dumps(payload),
+                            qos=1,
+                            retain=False,
+                        )
+                        if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                            try:
+                                info.wait_for_publish(timeout=3.0)
+                            except Exception:
+                                pass
+                            self.buffer.delete(row_id)
+                            flushed += 1
+                            self.logger.info(
+                                "Flushed buffered telemetry [%s] -> water=%.2f%% tds=%.2fppm temp=%.2fC",
+                                payload.get("timestamp"),
+                                payload.get("water_level", 0.0),
+                                payload.get("tds", 0.0),
+                                payload.get("temperature", 0.0),
+                            )
+                        else:
+                            self.logger.warning("Failed to flush buffered row %d (rc=%s)", row_id, info.rc)
+                            interrupted = True
+                            break
 
-            if flushed > 0:
-                self.logger.info("Completed Store-and-Forward flush: %d record(s) delivered", flushed)
+                    if interrupted:
+                        break
+
+                if flushed > 0:
+                    self.logger.info("Completed Store-and-Forward flush: %d record(s) delivered", flushed)
+        finally:
+            with self._state_lock:
+                self._flush_pending = False
         return flushed
 
     def publish_telemetry(self) -> None:
@@ -650,11 +681,12 @@ class WaterVendingSimulator:
         with self._publish_lock:
             with self._state_lock:
                 is_dropped = self.network_dropped
+                is_flushing = self._flush_pending
 
-            if not self._connected_event.is_set() or is_dropped:
+            if not self._connected_event.is_set() or is_dropped or is_flushing:
                 count = self.buffer.enqueue(payload)
                 self.logger.info(
-                    "Broker disconnected — buffered telemetry locally (%d/%d stored, water=%.2f%%)",
+                    "Broker disconnected/flushing — buffered telemetry locally (%d/%d stored, water=%.2f%%)",
                     count,
                     self.buffer.max_records,
                     payload["water_level"],
@@ -761,10 +793,8 @@ def main() -> None:
     keepalive_sec = _get_int_env("MQTT_KEEPALIVE_SEC", 15, min_val=5)
     max_buffer_records = _get_int_env("MAX_BUFFER_RECORDS", 200, min_val=10)
     buffer_db_path = os.getenv("BUFFER_DB_PATH")
-    raw_lat = os.getenv("DEVICE_LAT")
-    raw_lng = os.getenv("DEVICE_LNG")
-    latitude = float(raw_lat) if raw_lat else None
-    longitude = float(raw_lng) if raw_lng else None
+    latitude = _get_optional_float_env("DEVICE_LAT")
+    longitude = _get_optional_float_env("DEVICE_LNG")
 
     simulator = WaterVendingSimulator(
         device_id=device_id,

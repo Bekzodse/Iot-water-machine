@@ -180,7 +180,11 @@ void blinkLed(int pin, int times, int delayMs) {
 // MQTT Publishing: Telemetry & Closed-Loop Command ACK
 // =============================================================================
 void publishAck(const String& commandId, const String& action, const char* status, const char* message) {
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
   StaticJsonDocument<384> doc;
+#endif
   doc["command_id"] = commandId;
   doc["device_id"] = DEVICE_ID;
   doc["action"] = action;
@@ -223,7 +227,11 @@ void publishTelemetry() {
 
   updateStatusLeds(waterLevel, tds, sensorError);
 
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
   StaticJsonDocument<512> doc;
+#endif
   doc["device_id"] = DEVICE_ID;
   doc["water_level"] = waterLevel;
   doc["tds"] = tds;
@@ -259,15 +267,23 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
   Serial.printf("[CMD] Received on %s: %s\n", topic, raw.c_str());
 
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
   StaticJsonDocument<384> doc;
+#endif
   DeserializationError err = deserializeJson(doc, raw);
   if (err) {
     Serial.printf("[CMD] Invalid JSON: %s\n", err.c_str());
     return;
   }
 
-  String commandId = doc["command_id"] | String("esp32-") + String(millis());
-  String action = doc["action"] | "";
+  const char* rawCmdId = doc["command_id"];
+  String commandId = (rawCmdId != nullptr && rawCmdId[0] != '\0')
+      ? String(rawCmdId)
+      : (String("esp32-") + String(millis()));
+  const char* rawAction = doc["action"];
+  String action = rawAction != nullptr ? String(rawAction) : "";
   action.trim();
   action.toUpperCase();
 

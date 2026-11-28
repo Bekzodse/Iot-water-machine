@@ -2,6 +2,15 @@
 set -eu
 
 PASSWD_FILE="/mosquitto/config/passwd"
+ACL_SRC="/mosquitto/config/acl.src"
+ACL_FILE="/mosquitto/config/acl"
+
+# Copy ACL with strict permissions so Mosquitto 2.0.18+ loads it with zero warnings
+if [ -f "$ACL_SRC" ]; then
+  cp "$ACL_SRC" "$ACL_FILE"
+  chown mosquitto:mosquitto "$ACL_FILE"
+  chmod 0600 "$ACL_FILE"
+fi
 
 # Generate fresh bcrypt-hashed Mosquitto password file from environment variables
 mosquitto_passwd -c -b "$PASSWD_FILE" "${MQTT_BACKEND_USERNAME:-backend}" "${MQTT_BACKEND_PASSWORD:-backend_secret}"
