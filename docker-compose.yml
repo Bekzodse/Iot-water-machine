@@ -11,10 +11,10 @@ services:
       - mosquitto_log:/mosquitto/log
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/version' -C 1 -i healthcheck -W 3 >/dev/null 2>&1 || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
     networks:
       - iot-network
 
@@ -32,10 +32,10 @@ services:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vending_user} -d ${POSTGRES_DB:-water_vending}"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 10
+      start_period: 5s
     networks:
       - iot-network
 
@@ -61,21 +61,24 @@ services:
       MQTT_CLIENT_ID: water-vending-backend
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 10
+      start_period: 20s
     networks:
       - iot-network
 
-  simulator-01:
+  vending-01:
+    image: water-vending-simulator:latest
     build:
       context: ./simulator
       dockerfile: Dockerfile
-    container_name: water-vending-sim-01
+    container_name: vending-01
     restart: unless-stopped
     depends_on:
       mosquitto:
+        condition: service_healthy
+      backend:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-01
@@ -87,14 +90,17 @@ services:
     networks:
       - iot-network
 
-  simulator-02:
+  vending-02:
+    image: water-vending-simulator:latest
     build:
       context: ./simulator
       dockerfile: Dockerfile
-    container_name: water-vending-sim-02
+    container_name: vending-02
     restart: unless-stopped
     depends_on:
       mosquitto:
+        condition: service_healthy
+      backend:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-02
@@ -106,14 +112,17 @@ services:
     networks:
       - iot-network
 
-  simulator-03:
+  vending-03:
+    image: water-vending-simulator:latest
     build:
       context: ./simulator
       dockerfile: Dockerfile
-    container_name: water-vending-sim-03
+    container_name: vending-03
     restart: unless-stopped
     depends_on:
       mosquitto:
+        condition: service_healthy
+      backend:
         condition: service_healthy
     environment:
       DEVICE_ID: vending-03
@@ -156,6 +165,12 @@ services:
         condition: service_healthy
     ports:
       - "${DASHBOARD_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     networks:
       - iot-network
 
