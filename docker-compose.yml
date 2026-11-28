@@ -13,6 +13,9 @@ services:
       MQTT_BOT_PASSWORD: ${MQTT_BOT_PASSWORD:-bot_secret}
       MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD:-device_secret}
       MQTT_EXTRA_DEVICES: ${MQTT_EXTRA_DEVICES:-}
+      WOKWI_BRIDGE_ENABLED: ${WOKWI_BRIDGE_ENABLED:-true}
+      WOKWI_BRIDGE_HOST: ${WOKWI_BRIDGE_HOST:-broker.emqx.io:1883}
+      WOKWI_BRIDGE_PREFIX: ${WOKWI_BRIDGE_PREFIX:-bekzod-water-iot-04}
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/config/acl:/mosquitto/config/acl.src:ro

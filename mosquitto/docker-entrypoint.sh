@@ -37,5 +37,35 @@ chown -R mosquitto:mosquitto /mosquitto/data /mosquitto/log
 chown mosquitto:mosquitto "$PASSWD_FILE"
 chmod 0600 "$PASSWD_FILE"
 
+# Optional MQTT Bridge for browser-based Wokwi ESP32 (vending-04) via public broker.emqx.io
+CONF_D="/mosquitto/config/conf.d"
+BRIDGE_FILE="$CONF_D/wokwi-bridge.conf"
+mkdir -p "$CONF_D"
+rm -f "$BRIDGE_FILE"
+
+if [ "${WOKWI_BRIDGE_ENABLED:-true}" = "true" ]; then
+  BRIDGE_HOST="${WOKWI_BRIDGE_HOST:-broker.emqx.io:1883}"
+  BRIDGE_PREFIX="${WOKWI_BRIDGE_PREFIX:-bekzod-water-iot-04}"
+  cat > "$BRIDGE_FILE" <<EOF
+connection wokwi-emqx-bridge
+address ${BRIDGE_HOST}
+remote_clientid bridge-${BRIDGE_PREFIX}-local
+cleansession true
+try_private false
+notifications false
+bridge_protocol_version mqttv311
+keepalive_interval 30
+restart_timeout 5
+
+topic telemetry in 1 vending/vending-04/ ${BRIDGE_PREFIX}/vending/vending-04/
+topic status in 1 vending/vending-04/ ${BRIDGE_PREFIX}/vending/vending-04/
+topic ack in 1 vending/vending-04/ ${BRIDGE_PREFIX}/vending/vending-04/
+topic command out 1 vending/vending-04/ ${BRIDGE_PREFIX}/vending/vending-04/
+EOF
+  chown mosquitto:mosquitto "$BRIDGE_FILE"
+  chmod 0600 "$BRIDGE_FILE"
+  echo "[mosquitto-init] Enabled Wokwi ESP32 bridge -> ${BRIDGE_HOST} (prefix=${BRIDGE_PREFIX})"
+fi
+
 echo "[mosquitto-init] Generated hashed credentials at $PASSWD_FILE (allow_anonymous=false, acl enabled)"
 exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf

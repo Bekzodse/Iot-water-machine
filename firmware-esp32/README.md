@@ -52,25 +52,19 @@ This option connects the simulated ESP32 directly to your local Docker Compose M
 
 ---
 
-## Option B: Browser-Based `wokwi.com` Demo via Cloud MQTT Broker (EMQX Cloud / HiveMQ)
+## Option B: Free Browser-Based `wokwi.com` Demo via Built-in Mosquitto Bridge (Fastest — Zero Setup!)
 
-Because `wokwi.com` in the browser runs in Wokwi's cloud and cannot reach `localhost:1883` directly without a tunnel/gateway, you can use a free cloud MQTT broker (such as **EMQX Cloud Serverless** or **HiveMQ Cloud**) or expose your local broker via a TCP tunnel (e.g. `ngrok tcp 1883`):
+Our local Docker Mosquitto automatically bridges `vending-04` to `broker.emqx.io:1883` under the unique namespace `bekzod-water-iot-04/vending/vending-04/*` (`WOKWI_BRIDGE_ENABLED=true` in `docker-compose.yml`), so **`sketch.ino` works out-of-the-box on `wokwi.com` with ZERO ngrok or paid license**:
 
-1. **Create a new ESP32 Arduino project** on [wokwi.com](https://wokwi.com/projects/new/esp32).
-2. Copy the contents of:
-   - `sketch.ino` -> `sketch.ino` tab
-   - `diagram.json` -> `diagram.json` tab
-   - `libraries.txt` -> `libraries.txt` tab (Wokwi installs `PubSubClient`, `ArduinoJson`, `DHT sensor library`, and `Adafruit Unified Sensor` automatically)
-3. **Update `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS`** at the top of `sketch.ino`:
-   - **Using ngrok TCP tunnel to your local Docker Mosquitto** *(easiest for keeping local auth & ACLs)*:
-     ```bash
-     ngrok tcp 1883
-     # Example output: Forwarding tcp://0.tcp.eu.ngrok.io:14321 -> localhost:1883
-     ```
-     Set `MQTT_HOST = "0.tcp.eu.ngrok.io"` and `MQTT_PORT = 14321` in `sketch.ino` (keep `vending-04` / `device_secret`).
-   - **Using EMQX Cloud Serverless**:
-     Set `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS` in `sketch.ino`, AND point `MQTT_HOST` / `MQTT_PORT` / credentials in your root `.env` to the same EMQX Cloud broker.
-4. Click **Start Simulation** on wokwi.com!
+1. Open [https://wokwi.com/projects/new/esp32](https://wokwi.com/projects/new/esp32) in your browser.
+2. Copy-paste 3 files into the matching tabs on `wokwi.com`:
+   - `firmware-esp32/sketch.ino` -> **`sketch.ino`** tab (`#define USE_WOKWI_CLOUD_BRIDGE 1` is already enabled!)
+   - `firmware-esp32/diagram.json` -> **`diagram.json`** tab
+   - `firmware-esp32/libraries.txt` -> **`Library Manager`** / **`libraries.txt`** tab
+3. Click **Start Simulation (▶)** on `wokwi.com`!
+4. Within 5 seconds, **`vending-04` (Amir Temur Square)** appears LIVE on your local dashboard (`http://localhost:3001`) and receives commands (`LOCK` / `UNLOCK` / `REFILL` / `REBOOT`) through the bridge!
+
+*(For Option A — direct local LAN / VS Code Wokwi Gateway without the bridge — set `#define USE_WOKWI_CLOUD_BRIDGE 0` in `sketch.ino`.)*
 
 ---
 

@@ -26,23 +26,36 @@
 const char* WIFI_SSID = "Wokwi-GUEST";
 const char* WIFI_PASS = "";
 
-// Option A (VS Code Wokwi + IoT Gateway -> local Docker Mosquitto): "host.wokwi.internal"
-// Option B (Browser wokwi.com -> Cloud Broker e.g. EMQX / HiveMQ):  replace with broker hostname
+// Set to 1 for free browser wokwi.com (connects via Mosquitto Bridge on broker.emqx.io — zero setup!)
+// Set to 0 for local VS Code Wokwi IoT Gateway or real ESP32 on LAN (direct auth to local Mosquitto)
+#define USE_WOKWI_CLOUD_BRIDGE 1
+
+#if USE_WOKWI_CLOUD_BRIDGE
+const char* MQTT_HOST = "broker.emqx.io";
+const uint16_t MQTT_PORT = 1883;
+const char* MQTT_USER = nullptr;
+const char* MQTT_PASS = nullptr;
+
+// Must match WOKWI_BRIDGE_PREFIX in docker-compose.yml / .env
+const char* TOPIC_TELEMETRY = "bekzod-water-iot-04/vending/vending-04/telemetry";
+const char* TOPIC_STATUS    = "bekzod-water-iot-04/vending/vending-04/status";
+const char* TOPIC_COMMAND   = "bekzod-water-iot-04/vending/vending-04/command";
+const char* TOPIC_ACK       = "bekzod-water-iot-04/vending/vending-04/ack";
+#else
 const char* MQTT_HOST = "host.wokwi.internal";
 const uint16_t MQTT_PORT = 1883;
 const char* MQTT_USER = "vending-04";
 const char* MQTT_PASS = "device_secret";
 
-const char* DEVICE_ID = "vending-04";
-const char* CLIENT_ID = "esp32-vending-04";
-const double DEVICE_LAT = 41.3111;  // Amir Temur Square, Tashkent
-const double DEVICE_LNG = 69.2797;
-
-// MQTT topics matching MQTT_CONTRACT.md
 const char* TOPIC_TELEMETRY = "vending/vending-04/telemetry";
 const char* TOPIC_STATUS    = "vending/vending-04/status";
 const char* TOPIC_COMMAND   = "vending/vending-04/command";
 const char* TOPIC_ACK       = "vending/vending-04/ack";
+#endif
+
+const char* DEVICE_ID = "vending-04";
+const double DEVICE_LAT = 41.3111;  // Amir Temur Square, Tashkent
+const double DEVICE_LNG = 69.2797;
 
 // Pin definitions
 constexpr int PIN_TRIG      = 5;
@@ -349,19 +362,31 @@ void ensureMqttConnected() {
   if (now - lastReconnectAttemptAt < 3000) return;
   lastReconnectAttemptAt = now;
 
-  Serial.printf("[MQTT] Connecting to %s:%u as user '%s' (LWT=%s)...\n",
-                MQTT_HOST, MQTT_PORT, MQTT_USER, TOPIC_STATUS);
+  String clientId = String("esp32-bekzod-04-") + String((uint32_t)esp_random(), HEX);
+  Serial.printf("[MQTT] Connecting to %s:%u as client '%s' (LWT=%s)...\n",
+                MQTT_HOST, MQTT_PORT, clientId.c_str(), TOPIC_STATUS);
 
-  // Configure LWT on connect: topic=vending/vending-04/status, QoS=1, retain=true, payload="OFFLINE"
-  bool connected = mqttClient.connect(
-      CLIENT_ID,
-      MQTT_USER,
-      MQTT_PASS,
-      TOPIC_STATUS,
-      1,
-      true,
-      "OFFLINE"
-  );
+  // Configure LWT on connect: topic=<status>, QoS=1, retain=true, payload="OFFLINE"
+  bool connected;
+  if (MQTT_USER != nullptr) {
+    connected = mqttClient.connect(
+        clientId.c_str(),
+        MQTT_USER,
+        MQTT_PASS,
+        TOPIC_STATUS,
+        1,
+        true,
+        "OFFLINE"
+    );
+  } else {
+    connected = mqttClient.connect(
+        clientId.c_str(),
+        TOPIC_STATUS,
+        1,
+        true,
+        "OFFLINE"
+    );
+  }
 
   if (connected) {
     Serial.println("[MQTT] Connected & authenticated!");
