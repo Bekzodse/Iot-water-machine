@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Droplets, WifiOff, FlaskConical, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Bell, Droplets, WifiOff, FlaskConical, AlertOctagon, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 const ALERT_STYLES = {
   LOW_WATER: {
@@ -16,6 +16,11 @@ const ALERT_STYLES = {
     icon: FlaskConical,
     badge: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 ring-purple-500/30',
     iconColor: 'text-purple-500',
+  },
+  SENSOR_FAULT: {
+    icon: AlertOctagon,
+    badge: 'bg-orange-500/15 text-orange-700 dark:text-orange-300 ring-orange-500/30',
+    iconColor: 'text-orange-500',
   },
 };
 

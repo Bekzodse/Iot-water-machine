@@ -17,3 +17,8 @@
     border-radius: 9999px;
   }
 }
+
+.custom-iot-marker {
+  background: transparent;
+  border: none;
+}

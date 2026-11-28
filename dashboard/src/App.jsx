@@ -2,19 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Droplets, Moon, Sun, RefreshCw, Radio } from 'lucide-react';
 import {
   fetchAlerts,
+  fetchDeviceCommands,
   fetchDevices,
   fetchDeviceTelemetry,
   sendDeviceCommand,
 } from './services/api';
 import { useTelemetrySocket } from './hooks/useTelemetrySocket';
 import KpiBar from './components/KpiBar';
+import FleetMap from './components/FleetMap';
 import MachineCard from './components/MachineCard';
+import FaultInjectionDrawer from './components/FaultInjectionDrawer';
 import AnalyticsPanel from './components/AnalyticsPanel';
 import AlertFeed from './components/AlertFeed';
 import ToastContainer from './components/ToastContainer';
 
 const MAX_HISTORY_POINTS = 30;
 const MAX_ALERTS = 30;
+const MAX_COMMANDS = 10;
 
 function sortDevices(list) {
   return [...list].sort((a, b) => (a.deviceId || '').localeCompare(b.deviceId || ''));
@@ -29,13 +33,16 @@ export default function App() {
   const [devices, setDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState(null);
   const [telemetryByDevice, setTelemetryByDevice] = useState({});
+  const [commandsByDevice, setCommandsByDevice] = useState({});
   const [historyLoading, setHistoryLoading] = useState(false);
   const [alerts, setAlerts] = useState([]);
-  const [busyCommands, setBusyCommands] = useState({});
+  const [pendingCommands, setPendingCommands] = useState({});
+  const [recentAcks, setRecentAcks] = useState({});
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [toasts, setToasts] = useState([]);
 
   const toastSeqRef = useRef(0);
+  const bufferedToastBatchRef = useRef({});
 
   // Sync dark/light class on <html>
   useEffect(() => {
@@ -53,7 +60,7 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-3), { id, title, message, variant }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
+    }, 4500);
   }, []);
 
   const dismissToast = useCallback((id) => {
@@ -84,18 +91,25 @@ export default function App() {
     loadInitialState();
   }, [loadInitialState]);
 
-  // Fetch recent telemetry history whenever the selected machine changes
+  // Fetch recent telemetry & command ACK history whenever the selected machine changes
   useEffect(() => {
     if (!selectedDeviceId) return;
     let cancelled = false;
     setHistoryLoading(true);
 
-    fetchDeviceTelemetry(selectedDeviceId, MAX_HISTORY_POINTS)
-      .then((records) => {
+    Promise.all([
+      fetchDeviceTelemetry(selectedDeviceId, MAX_HISTORY_POINTS),
+      fetchDeviceCommands(selectedDeviceId, MAX_COMMANDS),
+    ])
+      .then(([records, cmdLogs]) => {
         if (cancelled) return;
         setTelemetryByDevice((prev) => ({
           ...prev,
           [selectedDeviceId]: records || [],
+        }));
+        setCommandsByDevice((prev) => ({
+          ...prev,
+          [selectedDeviceId]: cmdLogs || [],
         }));
       })
       .catch((err) => {
@@ -112,58 +126,101 @@ export default function App() {
     };
   }, [selectedDeviceId, addToast]);
 
-  // Real-time WebSocket handlers
-  const handleTelemetryMessage = useCallback((deviceUpdate) => {
-    if (!deviceUpdate?.deviceId) return;
-
-    setDevices((prev) => {
-      const idx = prev.findIndex((d) => d.deviceId === deviceUpdate.deviceId);
-      if (idx === -1) {
-        return sortDevices([...prev, deviceUpdate]);
+  // Debounced toast when offline Store-and-Forward buffered telemetry is recovered
+  const notifyBufferedRecovery = useCallback(
+    (deviceId) => {
+      const batches = bufferedToastBatchRef.current;
+      if (!batches[deviceId]) {
+        batches[deviceId] = { count: 0, timer: null };
       }
-      const next = [...prev];
-      next[idx] = { ...next[idx], ...deviceUpdate };
-      return next;
-    });
+      batches[deviceId].count += 1;
+      if (batches[deviceId].timer) {
+        clearTimeout(batches[deviceId].timer);
+      }
+      batches[deviceId].timer = setTimeout(() => {
+        const count = batches[deviceId]?.count || 1;
+        delete batches[deviceId];
+        addToast(
+          'Recovered from Offline Buffer',
+          `${deviceId}: replayed ${count} buffered record${count > 1 ? 's' : ''} in chronological order.`,
+          'success'
+        );
+      }, 900);
+    },
+    [addToast]
+  );
 
-    setSelectedDeviceId((prev) => prev || deviceUpdate.deviceId);
+  // Real-time WebSocket handlers
+  const handleTelemetryMessage = useCallback(
+    (deviceUpdate) => {
+      if (!deviceUpdate?.deviceId) return;
 
-    // Append point to rolling 30-point chart history
-    setTelemetryByDevice((prev) => {
-      const existing = prev[deviceUpdate.deviceId] || [];
-      const point = {
-        deviceId: deviceUpdate.deviceId,
-        waterLevel: deviceUpdate.waterLevel,
-        tds: deviceUpdate.tds,
-        temperature: deviceUpdate.temperature,
-        litersSold: deviceUpdate.litersSold,
-        timestamp: deviceUpdate.lastSeen || new Date().toISOString(),
-      };
-      return {
-        ...prev,
-        [deviceUpdate.deviceId]: [...existing, point].slice(-MAX_HISTORY_POINTS),
-      };
-    });
+      setDevices((prev) => {
+        const idx = prev.findIndex((d) => d.deviceId === deviceUpdate.deviceId);
+        if (idx === -1) {
+          return sortDevices([...prev, deviceUpdate]);
+        }
+        const next = [...prev];
+        next[idx] = { ...next[idx], ...deviceUpdate };
+        return next;
+      });
 
-    // Mirror backend alert resolution in UI when thresholds recover
-    if (
-      (typeof deviceUpdate.waterLevel === 'number' && deviceUpdate.waterLevel > 20) ||
-      (typeof deviceUpdate.tds === 'number' && deviceUpdate.tds <= 75)
-    ) {
-      setAlerts((prev) =>
-        prev.map((a) => {
-          if (a.deviceId !== deviceUpdate.deviceId || a.resolved) return a;
-          if (a.type === 'LOW_WATER' && deviceUpdate.waterLevel > 20) {
-            return { ...a, resolved: true };
-          }
-          if (a.type === 'HIGH_TDS' && deviceUpdate.tds <= 75) {
-            return { ...a, resolved: true };
-          }
-          return a;
-        })
-      );
-    }
-  }, []);
+      setSelectedDeviceId((prev) => prev || deviceUpdate.deviceId);
+
+      // Append point to rolling 30-point chart history
+      setTelemetryByDevice((prev) => {
+        const existing = prev[deviceUpdate.deviceId] || [];
+        const point = {
+          deviceId: deviceUpdate.deviceId,
+          waterLevel: deviceUpdate.waterLevel,
+          tds: deviceUpdate.tds,
+          temperature: deviceUpdate.temperature,
+          litersSold: deviceUpdate.litersSold,
+          buffered: Boolean(deviceUpdate.buffered),
+          sensorError: Boolean(deviceUpdate.sensorError),
+          timestamp: deviceUpdate.lastSeen || new Date().toISOString(),
+        };
+        return {
+          ...prev,
+          [deviceUpdate.deviceId]: [...existing, point].slice(-MAX_HISTORY_POINTS),
+        };
+      });
+
+      if (deviceUpdate.buffered) {
+        notifyBufferedRecovery(deviceUpdate.deviceId);
+      }
+
+      // Mirror backend alert resolution in UI when thresholds recover
+      const normalTemp =
+        typeof deviceUpdate.temperature === 'number' &&
+        deviceUpdate.temperature >= -10 &&
+        deviceUpdate.temperature <= 60;
+      const sensorHealthy = !deviceUpdate.sensorError && normalTemp;
+
+      if (
+        (typeof deviceUpdate.waterLevel === 'number' && deviceUpdate.waterLevel > 20) ||
+        (typeof deviceUpdate.tds === 'number' && deviceUpdate.tds <= 75) ||
+        sensorHealthy
+      ) {
+        setAlerts((prev) =>
+          prev.map((a) => {
+            if (a.deviceId !== deviceUpdate.deviceId || a.resolved) return a;
+            if (a.type === 'LOW_WATER' && deviceUpdate.waterLevel > 20) {
+              return { ...a, resolved: true };
+            }
+            if (a.type === 'HIGH_TDS' && deviceUpdate.tds <= 75) {
+              return { ...a, resolved: true };
+            }
+            if (a.type === 'SENSOR_FAULT' && sensorHealthy) {
+              return { ...a, resolved: true };
+            }
+            return a;
+          })
+        );
+      }
+    },
+    [notifyBufferedRecovery]
+  );
 
   const handleStatusMessage = useCallback((statusUpdate) => {
     if (!statusUpdate?.deviceId) return;
@@ -175,7 +232,7 @@ export default function App() {
           ...prev,
           {
             deviceId: statusUpdate.deviceId,
-            location: 'Campus Kiosk',
+            location: 'Tashkent',
             status: statusUpdate.status,
             lastSeen: statusUpdate.lastSeen,
             locked: false,
@@ -214,30 +271,117 @@ export default function App() {
     [addToast]
   );
 
-  const { connected } = useTelemetrySocket({
-    onTelemetry: handleTelemetryMessage,
-    onStatus: handleStatusMessage,
-    onAlert: handleAlertMessage,
-  });
+  const handleAckMessage = useCallback(
+    (ackMsg) => {
+      if (!ackMsg?.deviceId) return;
+      const { deviceId, commandId, action, status, message } = ackMsg;
 
-  const handleSendCommand = useCallback(
-    async (deviceId, action) => {
-      setBusyCommands((prev) => ({ ...prev, [deviceId]: action }));
-      try {
-        await sendDeviceCommand(deviceId, action);
-        addToast(
-          `Command Sent (${action})`,
-          `Dispatched ${action} to ${deviceId} via MQTT.`,
-          'success'
-        );
-      } catch (err) {
-        addToast(`Command Failed (${action})`, `${deviceId}: ${err.message}`, 'error');
-      } finally {
-        setBusyCommands((prev) => {
+      // Clear matching Pending ACK spinner on the device
+      setPendingCommands((prev) => {
+        const current = prev[deviceId];
+        if (!current) return prev;
+        if (current.commandId === commandId || current.action === action) {
+          const next = { ...prev };
+          delete next[deviceId];
+          return next;
+        }
+        return prev;
+      });
+
+      // Briefly show "Executed" / "Failed" badge on the card
+      setRecentAcks((prev) => ({
+        ...prev,
+        [deviceId]: { commandId, action, status },
+      }));
+      setTimeout(() => {
+        setRecentAcks((prev) => {
+          if (prev[deviceId]?.commandId !== commandId) return prev;
           const next = { ...prev };
           delete next[deviceId];
           return next;
         });
+      }, 4000);
+
+      // Update compact command history for this machine
+      setCommandsByDevice((prev) => {
+        const list = prev[deviceId] || [];
+        const filtered = list.filter((c) => c.commandId !== commandId);
+        return {
+          ...prev,
+          [deviceId]: [ackMsg, ...filtered].slice(0, MAX_COMMANDS),
+        };
+      });
+
+      const isExecuted = (status || '').toUpperCase() === 'EXECUTED';
+      addToast(
+        `ACK ${isExecuted ? 'Executed' : 'Failed'} — ${deviceId}`,
+        `${action}: ${message || status}`,
+        isExecuted ? 'success' : 'error'
+      );
+    },
+    [addToast]
+  );
+
+  const { connected } = useTelemetrySocket({
+    onTelemetry: handleTelemetryMessage,
+    onStatus: handleStatusMessage,
+    onAlert: handleAlertMessage,
+    onAck: handleAckMessage,
+  });
+
+  const handleSendCommand = useCallback(
+    async (deviceId, action) => {
+      setPendingCommands((prev) => ({
+        ...prev,
+        [deviceId]: { commandId: null, action },
+      }));
+
+      try {
+        const resp = await sendDeviceCommand(deviceId, action);
+        const cmdId = resp.commandId;
+
+        setPendingCommands((prev) => ({
+          ...prev,
+          [deviceId]: { commandId: cmdId, action },
+        }));
+
+        // Immediately record PENDING command in device command history
+        setCommandsByDevice((prev) => {
+          const list = prev[deviceId] || [];
+          const pendingEntry = {
+            commandId: cmdId,
+            deviceId,
+            action,
+            status: 'PENDING',
+            message: 'Waiting for device ACK...',
+            createdAt: resp.timestamp || new Date().toISOString(),
+            executedAt: null,
+          };
+          return {
+            ...prev,
+            [deviceId]: [pendingEntry, ...list.filter((c) => c.commandId !== cmdId)].slice(
+              0,
+              MAX_COMMANDS
+            ),
+          };
+        });
+
+        // Fallback timeout if device drops before returning ACK
+        setTimeout(() => {
+          setPendingCommands((prev) => {
+            if (prev[deviceId]?.commandId !== cmdId) return prev;
+            const next = { ...prev };
+            delete next[deviceId];
+            return next;
+          });
+        }, 25000);
+      } catch (err) {
+        setPendingCommands((prev) => {
+          const next = { ...prev };
+          delete next[deviceId];
+          return next;
+        });
+        addToast(`Command Failed (${action})`, `${deviceId}: ${err.message}`, 'error');
       }
     },
     [addToast]
@@ -267,13 +411,12 @@ export default function App() {
                 Smart Water Vending Telemetry
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Real-time MQTT Fleet Monitor &amp; Remote Control
+                Real-time MQTT Fleet Monitor, Map &amp; Closed-Loop Control
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* WebSocket Status Pill */}
             <div
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${
                 connected
@@ -312,8 +455,15 @@ export default function App() {
       <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         <KpiBar devices={devices} activeAlertCount={activeAlertCount} />
 
+        {/* Live Interactive Tashkent Map */}
+        <FleetMap
+          devices={devices}
+          selectedDeviceId={selectedDeviceId}
+          onSelect={setSelectedDeviceId}
+        />
+
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Left 8 cols: Fleet Grid + Selected Machine Analytics */}
+          {/* Left 8 cols: Fleet Grid + Fault Injection Drawer + Analytics & Command History */}
           <div className="xl:col-span-8 space-y-6">
             <section>
               <div className="mb-3 flex items-center justify-between">
@@ -321,7 +471,7 @@ export default function App() {
                   Vending Machine Fleet
                 </h2>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Click any kiosk card to view live charts
+                  Click any kiosk card to view live charts &amp; fault controls
                 </span>
               </div>
 
@@ -330,7 +480,7 @@ export default function App() {
                   {[1, 2, 3].map((n) => (
                     <div
                       key={n}
-                      className="h-64 animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60"
+                      className="h-72 animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60"
                     />
                   ))}
                 </div>
@@ -351,7 +501,8 @@ export default function App() {
                       key={device.deviceId}
                       device={device}
                       selected={device.deviceId === selectedDeviceId}
-                      busyAction={busyCommands[device.deviceId]}
+                      pendingCommand={pendingCommands[device.deviceId]}
+                      recentAck={recentAcks[device.deviceId]}
                       onSelect={setSelectedDeviceId}
                       onCommand={handleSendCommand}
                     />
@@ -360,9 +511,17 @@ export default function App() {
               )}
             </section>
 
+            {/* Collapsible Demo / Fault Injection Panel */}
+            <FaultInjectionDrawer
+              device={selectedDevice}
+              pendingCommand={selectedDevice ? pendingCommands[selectedDevice.deviceId] : null}
+              onCommand={handleSendCommand}
+            />
+
             <AnalyticsPanel
               device={selectedDevice}
               history={selectedDeviceId ? telemetryByDevice[selectedDeviceId] : []}
+              commands={selectedDeviceId ? commandsByDevice[selectedDeviceId] : []}
               loading={historyLoading}
               isDark={isDark}
             />

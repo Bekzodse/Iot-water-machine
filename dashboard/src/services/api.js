@@ -33,6 +33,14 @@ export function fetchDeviceTelemetry(deviceId, limit = 30) {
   return request(`/api/devices/${encodeURIComponent(deviceId)}/telemetry?limit=${limit}`);
 }
 
+export function fetchDeviceAnalytics(deviceId) {
+  return request(`/api/devices/${encodeURIComponent(deviceId)}/analytics`);
+}
+
+export function fetchDeviceCommands(deviceId, limit = 10) {
+  return request(`/api/devices/${encodeURIComponent(deviceId)}/commands?limit=${limit}`);
+}
+
 export function fetchAlerts(limit = 20) {
   return request(`/api/alerts?limit=${limit}`);
 }

@@ -4,11 +4,11 @@ import SockJS from 'sockjs-client';
 
 const WS_URL = import.meta.env.VITE_WS_URL || '/ws';
 
-export function useTelemetrySocket({ onTelemetry, onStatus, onAlert }) {
+export function useTelemetrySocket({ onTelemetry, onStatus, onAlert, onAck }) {
   const [connected, setConnected] = useState(false);
 
-  const handlersRef = useRef({ onTelemetry, onStatus, onAlert });
-  handlersRef.current = { onTelemetry, onStatus, onAlert };
+  const handlersRef = useRef({ onTelemetry, onStatus, onAlert, onAck });
+  handlersRef.current = { onTelemetry, onStatus, onAlert, onAck };
 
   useEffect(() => {
     const client = new Client({
@@ -44,6 +44,15 @@ export function useTelemetrySocket({ onTelemetry, onStatus, onAlert }) {
             handlersRef.current.onAlert?.(payload);
           } catch (err) {
             console.error('Failed to parse /topic/alerts message:', err);
+          }
+        });
+
+        client.subscribe('/topic/acks', (frame) => {
+          try {
+            const payload = JSON.parse(frame.body);
+            handlersRef.current.onAck?.(payload);
+          } catch (err) {
+            console.error('Failed to parse /topic/acks message:', err);
           }
         });
       },
