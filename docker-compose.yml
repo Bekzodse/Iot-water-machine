@@ -39,6 +39,63 @@ services:
     networks:
       - iot-network
 
+  simulator-01:
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    container_name: water-vending-sim-01
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      DEVICE_ID: vending-01
+      LOCATION: "University Main Building"
+      MQTT_HOST: ${MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      INITIAL_WATER_LEVEL: "85.0"
+      TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
+    networks:
+      - iot-network
+
+  simulator-02:
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    container_name: water-vending-sim-02
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      DEVICE_ID: vending-02
+      LOCATION: "Engineering Faculty Lobby"
+      MQTT_HOST: ${MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      INITIAL_WATER_LEVEL: "22.0"
+      TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
+    networks:
+      - iot-network
+
+  simulator-03:
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    container_name: water-vending-sim-03
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      DEVICE_ID: vending-03
+      LOCATION: "Student Dormitory A"
+      MQTT_HOST: ${MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      INITIAL_WATER_LEVEL: "60.0"
+      TELEMETRY_INTERVAL_SEC: ${TELEMETRY_INTERVAL_SEC:-5}
+    networks:
+      - iot-network
+
 volumes:
   mosquitto_data:
   mosquitto_log:
